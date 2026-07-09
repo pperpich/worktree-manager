@@ -57,7 +57,7 @@ describe("parseConfig", () => {
     expect(config.uiPort).toBe(9000);
   });
 
-  test("optional fields (open_cmd, handoff_msg, [global]) may be omitted", () => {
+  test("optional fields (open_cmd, handoff_msg, doctor_urls, doctor_env, [global]) may be omitted", () => {
     const text = `
 [projects.myapp]
 repo        = "~/code/myapp"
@@ -69,13 +69,13 @@ default_ref = "origin/main"
 ticket_re   = "issues?-([0-9]+)"
 env_files   = ["web/.env"]
 setup_cmd   = "yarn install"
-doctor_urls = []
-doctor_env  = { file = "api/.env", var = "AUTHORIZED_PARTIES" }
 `;
     const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
     const myapp = config.projects.myapp!;
     expect(myapp.openCmd).toBeUndefined();
     expect(myapp.handoffMsg).toBeUndefined();
+    expect(myapp.doctorUrls).toBeUndefined();
+    expect(myapp.doctorEnv).toBeUndefined();
     expect(config.uiPort).toBeUndefined();
   });
 
@@ -139,8 +139,6 @@ main_port = 3000
       expect(message).toContain("ticket_re");
       expect(message).toContain("env_files");
       expect(message).toContain("setup_cmd");
-      expect(message).toContain("doctor_urls");
-      expect(message).toContain("doctor_env");
     }
   });
 
@@ -236,6 +234,29 @@ doctor_env  = { file = "api/.env" }
     } catch (err) {
       expect(err).toBeInstanceOf(WtmConfigError);
       expect((err as WtmConfigError).message).toContain("doctor_env.var");
+    }
+  });
+
+  test("errors on a wrong-typed doctor_urls when present, even though it's optional", () => {
+    const text = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+doctor_urls = "http://localhost:8080/health"
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      expect((err as WtmConfigError).message).toContain("doctor_urls");
     }
   });
 });

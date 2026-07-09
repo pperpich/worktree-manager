@@ -23,19 +23,28 @@ export interface PathOptions {
  * (a ticket number) is the documented common case. Only when no ticket
  * matches does the argument fall back to being read as a literal slot
  * number (1..pool_max), so `wtm path 1` still resolves a slot whose
- * worktree doesn't exist yet or currently has no ticket.
+ * worktree doesn't exist yet or currently has no ticket. There's no special
+ * case for the literal string "main" — the main checkout is only reachable
+ * here via a ticket match, same as any pool slot. `wtm open` (M5) reuses
+ * this exact resolution via `resolveSlot` below, so both commands stay in
+ * lockstep by construction.
  */
-export function resolveSlotPath(project: ProjectConfig, states: SlotState[], arg: string): string {
+export function resolveSlot(project: ProjectConfig, states: SlotState[], arg: string): SlotState {
   const ticketMatch = states.find((s) => s.ticket === arg);
-  if (ticketMatch !== undefined) return ticketMatch.path;
+  if (ticketMatch !== undefined) return ticketMatch;
 
   const n = Number(arg);
   if (Number.isInteger(n) && n >= 1 && n <= project.poolMax) {
     const slotMatch = states.find((s) => s.slot === n);
-    if (slotMatch !== undefined) return slotMatch.path;
+    if (slotMatch !== undefined) return slotMatch;
   }
 
   throw new WtmError(`no slot or ticket '${arg}' found in project '${project.name}'`);
+}
+
+/** `wtm path`'s original path-only view of `resolveSlot`. */
+export function resolveSlotPath(project: ProjectConfig, states: SlotState[], arg: string): string {
+  return resolveSlot(project, states, arg).path;
 }
 
 export async function runPath(argv: string[], config: WtmConfig, cwd: string, opts: PathOptions = {}): Promise<number> {

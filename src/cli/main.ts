@@ -2,9 +2,11 @@ import pkg from "../../package.json" with { type: "json" };
 import { loadConfig } from "../core/config.ts";
 import { WtmError } from "../core/errors.ts";
 import { realCwd } from "./cwd.ts";
+import { runDoctor } from "./doctor.ts";
 import { runFree } from "./free.ts";
 import { runLs } from "./ls.ts";
 import { runNew } from "./new.ts";
+import { runOpen } from "./open.ts";
 import { runPath } from "./path.ts";
 import { runRm } from "./rm.ts";
 import { runSyncEnv } from "./sync-env.ts";
@@ -29,8 +31,15 @@ Usage:
   wtm sync-env [slot|NN] [-p <project>] [-y|--yes]
                          Re-copy env_files from the main checkout into a
                          slot (default: every non-FREE slot)
-
-Slot management commands (doctor, open) are not implemented yet.`;
+  wtm doctor [-p <project>] [--all]
+                         Health + config audit (read-only); exits non-zero
+                         on findings. --all audits every configured project;
+                         default is the inferred (or -p) project, falling
+                         back to --all when inference fails
+  wtm open <slot|NN> [-p <project>]
+                         Run the project's open_cmd template ({path}/{port}/
+                         {slot}) against a slot; errors if open_cmd isn't
+                         configured`;
 
 /**
  * Entry point logic for the `wtm` CLI. Parses argv, prints, and returns an
@@ -82,9 +91,15 @@ export async function main(argv: string[]): Promise<number> {
         const config = await loadConfig();
         return await runSyncEnv(rest, config, realCwd());
       }
+      case "doctor": {
+        const config = await loadConfig();
+        return await runDoctor(rest, config, realCwd());
+      }
+      case "open": {
+        const config = await loadConfig();
+        return await runOpen(rest, config, realCwd());
+      }
       default:
-        // Remaining subcommands (doctor, open) land in later milestones;
-        // anything else is unknown.
         console.error(`wtm: unknown command '${cmd}'`);
         console.error();
         console.error(HELP);

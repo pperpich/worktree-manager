@@ -53,10 +53,12 @@ export interface ProjectConfig {
   openCmd?: string;
   /** Optional message printed by `wtm new` after handoff. */
   handoffMsg?: string;
-  /** URLs `wtm doctor` checks for reachability. */
-  doctorUrls: string[];
-  /** Where/what env var `wtm doctor` checks the pool's ports are allowlisted in. */
-  doctorEnv: DoctorEnvConfig;
+  /** Optional; URLs `wtm doctor` checks for reachability. Omitted => that
+   * check is skipped for this project. */
+  doctorUrls?: string[];
+  /** Optional; where/what env var `wtm doctor` checks the pool's ports are
+   * allowlisted in. Omitted => that check is skipped for this project. */
+  doctorEnv?: DoctorEnvConfig;
 }
 
 export interface WtmConfig {
@@ -186,12 +188,30 @@ function describe(v: unknown): string {
   return JSON.stringify(v);
 }
 
+function optStringArray(
+  obj: Record<string, unknown>,
+  key: string,
+  prefix: string,
+  issues: string[],
+): string[] | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (!isStringArray(v)) {
+    issues.push(`${prefix}.${key} must be an array of strings when present (got ${describe(v)})`);
+    return undefined;
+  }
+  return v;
+}
+
+/** `doctor_env` is optional (absent => `wtm doctor` skips the allowlist-env
+ * check for this project), but when present it must be well-formed. */
 function parseDoctorEnv(
   obj: Record<string, unknown>,
   prefix: string,
   issues: string[],
 ): DoctorEnvConfig | undefined {
   const v = obj.doctor_env;
+  if (v === undefined) return undefined;
   if (!isPlainObject(v)) {
     issues.push(`${prefix}.doctor_env must be a table with 'file' and 'var' string keys (got ${describe(v)})`);
     return undefined;
@@ -225,7 +245,7 @@ function parseProject(
   const ticketRe = reqString(raw, "ticket_re", prefix, issues);
   const envFiles = reqStringArray(raw, "env_files", prefix, issues);
   const setupCmd = reqString(raw, "setup_cmd", prefix, issues);
-  const doctorUrls = reqStringArray(raw, "doctor_urls", prefix, issues);
+  const doctorUrls = optStringArray(raw, "doctor_urls", prefix, issues);
   const doctorEnv = parseDoctorEnv(raw, prefix, issues);
   const openCmd = optString(raw, "open_cmd", prefix, issues);
   const handoffMsg = optString(raw, "handoff_msg", prefix, issues);
@@ -269,8 +289,8 @@ function parseProject(
     setupCmd: setupCmd!,
     openCmd,
     handoffMsg,
-    doctorUrls: doctorUrls!,
-    doctorEnv: doctorEnv!,
+    doctorUrls,
+    doctorEnv,
   };
 }
 

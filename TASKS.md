@@ -48,8 +48,8 @@ dirs, never live project checkouts.
 - [x] `wtm sync-env [slot|NN]`
 
 ## M5 — Doctor & open
-- [ ] `wtm doctor`: all checks from the spec, read-only, non-zero exit on findings
-- [ ] `wtm open` via `open_cmd` template
+- [x] `wtm doctor`: all checks from the spec, read-only, non-zero exit on findings
+- [x] `wtm open` via `open_cmd` template
 
 ## M6 — First real project goes live
 - [ ] write the real `[projects.*]` config block; `wtm doctor` verifies slot
