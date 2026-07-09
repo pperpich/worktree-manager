@@ -1,5 +1,4 @@
 import pkg from "../../package.json" with { type: "json" };
-import { WtmError } from "../core/errors.ts";
 
 const HELP = `wtm — Worktree Slot Manager
 
@@ -23,21 +22,20 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (cmd === undefined || cmd === "--help" || cmd === "-h") {
+  if (cmd === "--help" || cmd === "-h") {
     console.log(HELP);
-    return cmd === undefined ? 1 : 0;
+    return 0;
   }
 
-  try {
-    // No subcommands are implemented yet (M3+); anything else is unknown.
-    throw new WtmError(`unknown command '${cmd}'`);
-  } catch (err) {
-    if (err instanceof WtmError) {
-      console.error(`wtm: ${err.message}`);
-      console.error();
-      console.error(HELP);
-      return 1;
-    }
-    throw err;
+  if (cmd === undefined) {
+    // Missing command is a usage failure: help goes to stderr, exit 1.
+    console.error(HELP);
+    return 1;
   }
+
+  // No subcommands are implemented yet (M3+); anything else is unknown.
+  console.error(`wtm: unknown command '${cmd}'`);
+  console.error();
+  console.error(HELP);
+  return 1;
 }

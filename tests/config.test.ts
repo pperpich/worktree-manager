@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir, realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -170,6 +170,33 @@ doctor_env  = { file = "api/.env", var = "AUTHORIZED_PARTIES" }
     }
   });
 
+  test("rejects non-absolute, non-tilde repo/pool_dir paths, naming the fields", () => {
+    const text = `
+[projects.myapp]
+repo        = "code/myapp"
+pool_dir    = "worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+doctor_urls = []
+doctor_env  = { file = "api/.env", var = "AUTHORIZED_PARTIES" }
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      const message = (err as WtmConfigError).message;
+      expect(message).toContain("projects.myapp.repo");
+      expect(message).toContain("projects.myapp.pool_dir");
+      expect(message).toContain("absolute");
+    }
+  });
+
   test("errors on an invalid ticket_re regular expression", () => {
     const text = `
 [projects.myapp]
@@ -295,6 +322,10 @@ describe("expandPath", () => {
   test("leaves absolute paths untouched", () => {
     expect(expandPath("/var/foo", FAKE_HOME)).toBe("/var/foo");
   });
+
+  test("returns non-tilde relative paths unchanged (validation rejects them upstream)", () => {
+    expect(expandPath("code/myapp", FAKE_HOME)).toBe("code/myapp");
+  });
 });
 
 describe("loadConfig", () => {
@@ -363,6 +394,48 @@ doctor_env = { file = ".env", var = "X" }
 `;
       await writeFile(configPath, text);
       await expect(loadConfig(configPath)).rejects.toThrow(WtmConfigError);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("canonicalizes existing repo/pool_dir through symlinks; leaves missing dirs as-is", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wtm-config-test-"));
+    try {
+      const realRepo = join(dir, "real-repo");
+      await mkdir(realRepo);
+      const linkRepo = join(dir, "link-repo");
+      await symlink(realRepo, linkRepo);
+      const missingPool = join(dir, "does-not-exist-trees");
+
+      const configPath = join(dir, "config.toml");
+      await writeFile(
+        configPath,
+        `
+[projects.myapp]
+repo = "${linkRepo}"
+pool_dir = "${missingPool}"
+pool_max = 5
+port_base = 4000
+main_port = 3000
+default_ref = "origin/main"
+ticket_re = "issue-([0-9]+)"
+env_files = []
+setup_cmd = "true"
+doctor_urls = []
+doctor_env = { file = ".env", var = "X" }
+`,
+      );
+
+      const config = await loadConfig(configPath);
+      const myapp = config.projects.myapp!;
+      // The symlinked repo path resolves to the real dir (compare against
+      // realpath of the target, since tmpdir itself may sit behind a symlink,
+      // e.g. /tmp -> /private/tmp on macOS).
+      expect(myapp.repo).toBe(await realpath(realRepo));
+      expect(myapp.repo).not.toBe(linkRepo);
+      // The nonexistent pool_dir is left exactly as configured.
+      expect(myapp.poolDir).toBe(missingPool);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

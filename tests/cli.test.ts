@@ -43,10 +43,11 @@ describe("wtm CLI", () => {
     expect(out).toContain("wtm --version");
   });
 
-  test("no args prints usage and exits 1", async () => {
-    const { code, out } = await captureOutput(() => main([]));
+  test("no args prints usage to stderr and exits 1", async () => {
+    const { code, out, err } = await captureOutput(() => main([]));
     expect(code).toBe(1);
-    expect(out).toContain("Worktree Slot Manager");
+    expect(err).toContain("Worktree Slot Manager");
+    expect(out).toBe("");
   });
 
   test("an unknown command exits 1 with an error naming it", async () => {

@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
 import { WtmError } from "./errors.ts";
@@ -67,10 +68,10 @@ export interface WtmConfig {
 const MIN_PORT = 1;
 const MAX_PORT = 65535;
 
-/** Expand a leading `~` (or `~/...`) to `home`, then resolve to an absolute
- * path. Non-tilde relative paths are resolved against `home` too — config
- * paths are always meant to be absolute or home-relative, never cwd-relative,
- * so this keeps config parsing independent of the process's cwd. */
+/** Expand a leading `~` (or `~/...`) to `home` and normalize to an absolute
+ * path. Callers must only pass absolute or `~`-prefixed paths —
+ * `isConfigPathShape` enforces that during validation; anything else is
+ * returned unchanged. Pure: no filesystem access. */
 export function expandPath(p: string, home: string = homedir()): string {
   let expanded = p;
   if (expanded === "~") {
@@ -78,7 +79,13 @@ export function expandPath(p: string, home: string = homedir()): string {
   } else if (expanded.startsWith("~/")) {
     expanded = home + expanded.slice(1);
   }
-  return isAbsolute(expanded) ? resolve(expanded) : resolve(home, expanded);
+  return isAbsolute(expanded) ? resolve(expanded) : expanded;
+}
+
+/** Config paths must be absolute or `~`-prefixed — never cwd-relative, so
+ * parsing stays independent of where `wtm` happens to be invoked from. */
+function isConfigPathShape(p: string): boolean {
+  return p === "~" || p.startsWith("~/") || isAbsolute(p);
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -223,6 +230,14 @@ function parseProject(
   const openCmd = optString(raw, "open_cmd", prefix, issues);
   const handoffMsg = optString(raw, "handoff_msg", prefix, issues);
 
+  for (const [key, value] of [["repo", repoRaw], ["pool_dir", poolDirRaw]] as const) {
+    if (value !== undefined && !isConfigPathShape(value)) {
+      issues.push(
+        `${prefix}.${key} must be an absolute path or start with '~' (got ${JSON.stringify(value)})`,
+      );
+    }
+  }
+
   if (ticketRe !== undefined) {
     try {
       new RegExp(ticketRe);
@@ -363,9 +378,22 @@ export function checkPortDisjointness(config: WtmConfig): void {
 
 export const DEFAULT_CONFIG_PATH = "~/.config/wtm/config.toml";
 
+/** Canonicalize a path via realpath when it exists (resolving symlinks, e.g.
+ * /tmp -> /private/tmp on macOS); return it unchanged when it doesn't —
+ * config may legitimately predate directory creation (pool growth). */
+async function canonicalizeIfExists(p: string): Promise<string> {
+  try {
+    return await realpath(p);
+  } catch {
+    return p;
+  }
+}
+
 /** Read + parse + validate the config file at `path` (default
- * `~/.config/wtm/config.toml`). The only `core/` function that touches the
- * filesystem for config; everything else here is pure. */
+ * `~/.config/wtm/config.toml`), then canonicalize each project's repo and
+ * pool_dir via realpath (when they exist) so path-containment checks like
+ * `inferProjectName` aren't fooled by symlinks. The filesystem boundary for
+ * config — `parseConfig`/`inferProjectName` stay pure. */
 export async function loadConfig(path: string = expandPath(DEFAULT_CONFIG_PATH)): Promise<WtmConfig> {
   const file = Bun.file(path);
   if (!(await file.exists())) {
@@ -380,7 +408,12 @@ export async function loadConfig(path: string = expandPath(DEFAULT_CONFIG_PATH))
     throw new WtmConfigError([`failed to parse TOML at ${path}: ${(err as Error).message}`]);
   }
 
-  return parseConfig(raw);
+  const config = parseConfig(raw);
+  for (const project of Object.values(config.projects)) {
+    project.repo = await canonicalizeIfExists(project.repo);
+    project.poolDir = await canonicalizeIfExists(project.poolDir);
+  }
+  return config;
 }
 
 /** Path helpers shared with `core/project.ts`. */
