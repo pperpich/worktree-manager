@@ -67,6 +67,10 @@ Pulling a newer version of this repo is the whole upgrade.
    handoff_msg = "start an agent here → /start-ticket {ticket}"  # printed by `wtm new`
    doctor_urls = ["http://localhost:8080/health"]                # reachability checks
    doctor_env  = { file = "api/.env", var = "AUTHORIZED_PARTIES" }  # port allowlist audit
+
+   [projects.myapp.open_cmds]                 # optional; named actions for `wtm open <slot|NN> <name>`
+   code    = "code {path}"
+   browser = 'open -na "Google Chrome" --args --profile-directory="wtm-slot-{slot}" http://localhost:{port}'
    ```
 
 3. **Allowlist the pool's ports once.** If your backend restricts origins
@@ -93,7 +97,7 @@ wtm new 333            # assign ticket #333 → lowest FREE slot:
                        #   files, run setup_cmd, print the handoff block
 wtm ls                 # SLOT/PORT/STATE/TICKET/BRANCH/PR/DIRTY/Δmain/PATH table
 cd "$(wtm path 333)"   # jump to the slot (by ticket or slot number)
-wtm open 333           # or run your open_cmd against it
+wtm open 333 [name]    # run open_cmd, or open_cmds.<name> if given
 
 # ... work happens; your ticket workflow cuts the branch in the slot ...
 

@@ -71,3 +71,22 @@ dirs, never live project checkouts.
 - [x] SPEC.md + README examples updated (SPEC already done)
 - [x] tests: tildify edge cases; table includes PATH; `wtm path` output
       unchanged (absolute, no tilde)
+
+## M8 — Named open commands
+- [x] `open_cmds` table in config schema (name → template), validated at load;
+      independent of (and alongside) the existing `open_cmd`
+- [x] `wtm open <slot|NN> [name]`: no name → `open_cmd`; name → `open_cmds.<name>`;
+      unknown name / bare open with no `open_cmd` → error listing configured names
+- [x] SPEC.md config example + open section updated (done)
+- [x] tests: named lookup, default fallback, unknown-name error text lists names,
+      missing-everything error, existing open behavior unchanged
+
+## M9 — slot_files (per-slot stamped files)
+- [ ] `slot_files` array in config schema ({path, src}), validated at load
+- [ ] pure planner step: resolve src ({slot}/{port} in path), substitute
+      {slot}/{port}/{path}/{ticket} in contents, unresolved placeholders untouched
+- [ ] stamped in `wtm new` (step 7, after env refresh); re-stamped in `wtm sync-env`
+- [ ] missing resolved src = loud plan-time error; numbered slots only, never main
+- [ ] SPEC.md updated (done)
+- [ ] tests: substitution (incl. {ticket} present/absent), per-slot src templates,
+      missing src error, new/sync-env integration via planner steps

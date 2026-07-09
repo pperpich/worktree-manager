@@ -36,10 +36,11 @@ Usage:
                          on findings. --all audits every configured project;
                          default is the inferred (or -p) project, falling
                          back to --all when inference fails
-  wtm open <slot|NN> [-p <project>]
-                         Run the project's open_cmd template ({path}/{port}/
-                         {slot}) against a slot; errors if open_cmd isn't
-                         configured`;
+  wtm open <slot|NN> [name] [-p <project>]
+                         Run an open-command template ({path}/{port}/{slot})
+                         against a slot: no name runs the default open_cmd,
+                         a name runs open_cmds.<name>; an unknown action
+                         errors listing the configured ones`;
 
 /**
  * Entry point logic for the `wtm` CLI. Parses argv, prints, and returns an

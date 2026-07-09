@@ -48,7 +48,7 @@ function project(overrides: Partial<ProjectConfig> & { name: string; repo: strin
   };
 }
 
-function config(openCmd?: string): WtmConfig {
+function config(openCmd?: string, openCmds?: Record<string, string>): WtmConfig {
   return {
     projects: {
       myapp: project({
@@ -56,6 +56,7 @@ function config(openCmd?: string): WtmConfig {
         repo: "/home/tester/code/myapp",
         poolDir: "/home/tester/code/worktrees",
         openCmd,
+        openCmds,
       }),
     },
   };
@@ -127,19 +128,64 @@ describe("runOpen", () => {
     ).rejects.toThrow(/open_cmd/);
   });
 
+  test("a name argument runs open_cmds.<name> instead of the default open_cmd", async () => {
+    let ranCmd: string | undefined;
+    await runOpen(
+      ["1", "code"],
+      config("open -a Terminal {path}", { code: "code {path}", browser: "open -a Browser {path}" }),
+      "/home/tester/code/myapp",
+      {
+        gather: async () => states,
+        runCmd: async (cmd) => {
+          ranCmd = cmd;
+        },
+      },
+    );
+    expect(ranCmd).toBe("code /pool/slot-1");
+  });
+
+  test("an unknown name errors, listing the configured open_cmds names", async () => {
+    await expect(
+      runOpen(
+        ["1", "nope"],
+        config("open -a Terminal {path}", { code: "code {path}", browser: "open -a Browser {path}" }),
+        "/home/tester/code/myapp",
+        { gather: async () => states, runCmd: async () => {} },
+      ),
+    ).rejects.toThrow(/'code'.*'browser'|'browser'.*'code'/);
+  });
+
+  test("a bare 'wtm open' with open_cmds but no default open_cmd errors, listing names", async () => {
+    await expect(
+      runOpen(["1"], config(undefined, { code: "code {path}", browser: "open -a Browser {path}" }), "/home/tester/code/myapp", {
+        gather: async () => states,
+        runCmd: async () => {},
+      }),
+    ).rejects.toThrow(/'code'.*'browser'|'browser'.*'code'/);
+  });
+
+  test("neither open_cmd nor open_cmds configured mentions both keys in the error", async () => {
+    await expect(
+      runOpen(["1"], config(undefined, undefined), "/home/tester/code/myapp", {
+        gather: async () => states,
+        runCmd: async () => {},
+      }),
+    ).rejects.toThrow(/open_cmd.*open_cmds|open_cmds.*open_cmd/);
+  });
+
   test("requires an argument", async () => {
     await expect(
       runOpen([], config("echo {path}"), "/home/tester/code/myapp", { gather: async () => states, runCmd: async () => {} }),
     ).rejects.toThrow(WtmError);
   });
 
-  test("rejects more than one positional argument", async () => {
+  test("rejects three or more positional arguments", async () => {
     await expect(
-      runOpen(["1", "2"], config("echo {path}"), "/home/tester/code/myapp", {
+      runOpen(["1", "code", "extra"], config("echo {path}"), "/home/tester/code/myapp", {
         gather: async () => states,
         runCmd: async () => {},
       }),
-    ).rejects.toThrow(WtmError);
+    ).rejects.toThrow(/at most two arguments/);
   });
 
   test("throws when the slot/ticket can't be resolved", async () => {

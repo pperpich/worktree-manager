@@ -35,6 +35,116 @@ ui_port = 9000
 `;
 }
 
+describe("open_cmds", () => {
+  test("a valid open_cmds table loads into openCmds", () => {
+    const text = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+
+[projects.myapp.open_cmds]
+code    = "code {path}"
+browser = 'open -na "Google Chrome" --args --profile-directory="wtm-slot-{slot}" http://localhost:{port}'
+`;
+    const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+    expect(config.projects.myapp!.openCmds).toEqual({
+      code: "code {path}",
+      browser: 'open -na "Google Chrome" --args --profile-directory="wtm-slot-{slot}" http://localhost:{port}',
+    });
+  });
+
+  test("an empty open_cmds table is allowed", () => {
+    const text = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+
+[projects.myapp.open_cmds]
+`;
+    const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+    expect(config.projects.myapp!.openCmds).toEqual({});
+  });
+
+  test("absent open_cmds leaves openCmds undefined", () => {
+    const text = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+`;
+    const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+    expect(config.projects.myapp!.openCmds).toBeUndefined();
+  });
+
+  test("a non-table open_cmds errors loudly, naming the field", () => {
+    const text = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+open_cmds   = "code {path}"
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      expect((err as WtmConfigError).message).toContain("projects.myapp.open_cmds");
+    }
+  });
+
+  test("a non-string open_cmds value errors loudly, naming the entry", () => {
+    const text = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+
+[projects.myapp.open_cmds]
+code = 42
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      expect((err as WtmConfigError).message).toContain("projects.myapp.open_cmds.code");
+    }
+  });
+});
+
 describe("parseConfig", () => {
   test("parses a valid config and expands ~ paths", () => {
     const raw = Bun.TOML.parse(validTomlText());
@@ -73,6 +183,7 @@ setup_cmd   = "yarn install"
     const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
     const myapp = config.projects.myapp!;
     expect(myapp.openCmd).toBeUndefined();
+    expect(myapp.openCmds).toBeUndefined();
     expect(myapp.handoffMsg).toBeUndefined();
     expect(myapp.doctorUrls).toBeUndefined();
     expect(myapp.doctorEnv).toBeUndefined();

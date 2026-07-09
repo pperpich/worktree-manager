@@ -51,6 +51,10 @@ export interface ProjectConfig {
   setupCmd: string;
   /** Optional template for `wtm open`; supports {path}/{port}/{slot}. */
   openCmd?: string;
+  /** Optional named templates for `wtm open <slot|NN> <name>`; each shares
+   * `open_cmd`'s {path}/{port}/{slot} substitution. Independent of and
+   * alongside `open_cmd` — either, both, or neither may be configured. */
+  openCmds?: Record<string, string>;
   /** Optional message printed by `wtm new` after handoff. */
   handoffMsg?: string;
   /** Optional; URLs `wtm doctor` checks for reachability. Omitted => that
@@ -222,6 +226,33 @@ function parseDoctorEnv(
   return { file, var: varName };
 }
 
+/** `open_cmds` is optional (absent => `wtm open <slot|NN>` only has the
+ * default `open_cmd` action, if that's configured), but when present it must
+ * be a table of name -> non-empty command string. Every value is validated —
+ * one bad entry doesn't silently drop the rest, it's a loud config error like
+ * everything else in this file. */
+function parseOpenCmds(
+  obj: Record<string, unknown>,
+  prefix: string,
+  issues: string[],
+): Record<string, string> | undefined {
+  const v = obj.open_cmds;
+  if (v === undefined) return undefined;
+  if (!isPlainObject(v)) {
+    issues.push(`${prefix}.open_cmds must be a table of name -> command string (got ${describe(v)})`);
+    return undefined;
+  }
+  const openCmds: Record<string, string> = {};
+  for (const [name, value] of Object.entries(v)) {
+    if (!isNonEmptyString(value)) {
+      issues.push(`${prefix}.open_cmds.${name} must be a non-empty string (got ${describe(value)})`);
+      continue;
+    }
+    openCmds[name] = value;
+  }
+  return openCmds;
+}
+
 function parseProject(
   name: string,
   raw: unknown,
@@ -248,6 +279,7 @@ function parseProject(
   const doctorUrls = optStringArray(raw, "doctor_urls", prefix, issues);
   const doctorEnv = parseDoctorEnv(raw, prefix, issues);
   const openCmd = optString(raw, "open_cmd", prefix, issues);
+  const openCmds = parseOpenCmds(raw, prefix, issues);
   const handoffMsg = optString(raw, "handoff_msg", prefix, issues);
 
   for (const [key, value] of [["repo", repoRaw], ["pool_dir", poolDirRaw]] as const) {
@@ -288,6 +320,7 @@ function parseProject(
     envFiles: envFiles!,
     setupCmd: setupCmd!,
     openCmd,
+    openCmds,
     handoffMsg,
     doctorUrls,
     doctorEnv,

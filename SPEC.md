@@ -63,10 +63,18 @@ default_ref = "origin/main"
 ticket_re   = "issues?-([0-9]+)"       # branch → ticket extraction
 env_files   = ["web/.env", "web/.env.local"]
 setup_cmd   = "cd web && yarn install"
-open_cmd    = "open -a Terminal {path}"   # optional; template for `wtm open` — {path}/{port}/{slot}
+open_cmd    = "open -a Terminal {path}"   # optional; default action for `wtm open` — {path}/{port}/{slot}
 handoff_msg = "open an agent here → /start-ticket {ticket}"   # optional; printed by `wtm new`
 doctor_urls = ["http://localhost:8080/health"]
 doctor_env  = { file = "api/.env", var = "AUTHORIZED_PARTIES" }
+
+[projects.myapp.open_cmds]            # optional; named actions for `wtm open <slot|NN> <name>`
+code    = "code {path}"
+browser = 'open -na "Google Chrome" --args --profile-directory="wtm-slot-{slot}" http://localhost:{port}'
+
+[[projects.myapp.slot_files]]         # optional; files stamped into each slot by `wtm new` / `wtm sync-env`
+path = ".vscode/settings.json"        # destination, relative to the slot root
+src  = "~/.config/wtm/templates/myapp-vscode-{slot}.json"  # template; {slot}/{port} substituted in this path too
 ```
 
 Nothing project-specific may appear in the code — adding a second repo must
@@ -130,8 +138,9 @@ Assign ticket `<NN>` to a slot.
    `CLAIMED #NN` until the branch is cut.
 6. Refresh gitignored `env_files` from the main checkout — overwrite, don't
    skip, so drift resets on every assignment.
-7. Run `setup_cmd` (incremental on a warm slot).
-8. Print the handoff block: slot path, port, dev-server command, and the
+7. Stamp `slot_files` (see below) — overwrite, same rationale as env_files.
+8. Run `setup_cmd` (incremental on a warm slot).
+9. Print the handoff block: slot path, port, dev-server command, and the
    project's `handoff_msg` (e.g. which agent skill to run).
 
 Branch cutting stays OUT of `wtm` — the user's ticket-start workflow owns it
@@ -201,8 +210,28 @@ Actually delete the worktree dir (shrink the pool). Same safety checks as
 
 ### `wtm sync-env [slot|NN]`
 Re-copy `env_files` from the main checkout into the given slot (default: all
-non-FREE slots). The remedy for mid-ticket env drift that `doctor` flags —
-`doctor` itself stays read-only.
+non-FREE slots), and re-stamp `slot_files`. The remedy for mid-ticket env
+drift that `doctor` flags — `doctor` itself stays read-only.
+
+### `slot_files` — per-slot stamped files
+A slot's identity accumulates derived files beyond env (editor settings with
+per-slot window titles/colors, etc.). `slot_files` makes wtm own them so they
+survive slot creation instead of being hand-provisioned: each entry names a
+destination `path` (relative to the slot root) and a `src` template file.
+- `{slot}`/`{port}` are substituted in the `src` path itself, so per-slot
+  content (e.g. a distinct color per slot) is "one template file per slot"
+  rather than logic in wtm; a shared template is just a `src` with no
+  placeholders.
+- Template *contents* get `{slot}`/`{port}`/`{path}`/`{ticket}` substituted.
+  `{ticket}` only when the slot has one (claim or checked-out branch);
+  unresolved placeholders are left untouched, same rule as `open_cmd`.
+- Stamped by `wtm new` (step 7) and re-stamped by `wtm sync-env` — always
+  overwrite; content is derived from config, so drift resets like env_files.
+- Numbered slots only — wtm never mutates the main checkout.
+- A missing resolved `src` is a loud plan-time error (the config is wrong),
+  not a skip.
+- Destinations must be gitignored in the repo, like `env_files` — a
+  non-ignored destination would make every slot read DIRTY.
 
 ### `wtm doctor`
 Health + config audit, read-only, exits non-zero on findings:
@@ -217,12 +246,22 @@ Health + config audit, read-only, exits non-zero on findings:
 - local branches whose PRs merged (suggest `wtm free` / branch deletion);
 - duplicate ticket checked out in two places.
 
-### `wtm path <slot|NN>` / `wtm open <slot|NN>`
-Print the slot path (for `cd "$(wtm path 333)"`); `open` runs the project's
-`open_cmd` template with `{path}`/`{port}`/`{slot}` substituted — a terminal
-profile, a per-slot browser profile, whatever the config says. The mechanism
-is core; what gets opened is config. No auto-launching of agents — starting
-an agent stays a deliberate user action.
+### `wtm path <slot|NN>` / `wtm open <slot|NN> [name]`
+Print the slot path (for `cd "$(wtm path 333)"`); `open` runs an open-command
+template with `{path}`/`{port}`/`{slot}` substituted — a terminal profile, a
+per-slot browser profile, whatever the config says. The mechanism is core;
+what gets opened is config. No auto-launching of agents — starting an agent
+stays a deliberate user action.
+
+Which template: `wtm open <slot|NN>` with no name runs `open_cmd` (the
+default action); `wtm open <slot|NN> <name>` runs `open_cmds.<name>`. An
+unknown name — or a bare `wtm open` when no `open_cmd` is configured — errors
+listing the names that ARE configured, so the config is discoverable from the
+failure. `open_cmd` and `open_cmds` are independently optional; both share
+the same substitution and the same refusals (e.g. worktree dir doesn't exist
+yet). Name resolution is exact-match only — `<slot|NN>` stays the first
+positional, `[name]` the second, so a ticket number can never be mistaken for
+an action name.
 
 ## Implementation notes
 

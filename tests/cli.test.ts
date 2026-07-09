@@ -41,6 +41,7 @@ describe("wtm CLI", () => {
     expect(code).toBe(0);
     expect(out).toContain("Worktree Slot Manager");
     expect(out).toContain("wtm --version");
+    expect(out).toContain("wtm open <slot|NN> [name]");
   });
 
   test("no args prints usage to stderr and exits 1", async () => {
