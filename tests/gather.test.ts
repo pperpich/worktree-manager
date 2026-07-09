@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gatherProjectSlots, listWorktrees, slotPath } from "../src/core/gather.ts";
+import { gatherProjectSlots, isDirty, isNoPrFoundError, listWorktrees, slotPath } from "../src/core/gather.ts";
 import { parseWorktreePorcelain } from "../src/core/worktree.ts";
+import { WtmError } from "../src/core/errors.ts";
 import type { ProjectConfig } from "../src/core/config.ts";
 import type { PrLookup } from "../src/core/slot-state.ts";
 
@@ -165,23 +166,103 @@ describe("gatherProjectSlots (fixture git repos)", () => {
     expect(existsSync(join(slotPath(project, 2), ".wtm-claim"))).toBe(true);
   });
 
-  test("an errored/offline PR lookup degrades to unknown ('?' in the PR column) instead of throwing", async () => {
+  test("a lookupPr that actually throws still degrades to unknown ('?' in the PR column) instead of rejecting gatherProjectSlots", async () => {
+    // No try/catch here on purpose: `gatherProjectSlots` itself must guard
+    // the injected lookup (it's on an unguarded Promise.all internally), not
+    // the caller/test. A throwing lookup used to reject the whole gather.
     const throwingLookup = async (): Promise<PrLookup> => {
       throw new Error("network unreachable");
     };
-    // gatherProjectSlots itself must not throw even though the injected
-    // lookup does — it's the CLI/gather boundary's job to swallow this the
-    // same way the real `lookupPr` (gather.ts) swallows gh failures.
-    const safeLookup = async (worktreePath: string, branch: string): Promise<PrLookup> => {
-      try {
-        return await throwingLookup();
-      } catch {
-        return { kind: "unknown" };
-      }
-    };
-    const states = await gatherProjectSlots(project, { lookupPr: safeLookup });
+    const states = await gatherProjectSlots(project, { lookupPr: throwingLookup });
     const slot3 = states.find((s) => s.slot === 3);
     expect(slot3?.state).toBe("BUSY");
     expect(slot3?.pr).toEqual({ kind: "unknown" });
+  });
+
+  test("a PrLookup of kind 'none' (gh: no PR for this branch) is distinct from 'unknown' and still reads BUSY", async () => {
+    const states = await gatherProjectSlots(project, {
+      lookupPr: fakeLookup({ "dev/issue-333-polish": { kind: "none" } }),
+    });
+    const slot3 = states.find((s) => s.slot === 3);
+    expect(slot3?.state).toBe("BUSY");
+    expect(slot3?.pr).toEqual({ kind: "none" });
+  });
+});
+
+describe("isDirty", () => {
+  test("throws WtmError when git itself fails (not a worktree)", async () => {
+    const tmp = await realpath(await mkdtemp(join(tmpdir(), "wtm-isdirty-test-")));
+    try {
+      await expect(isDirty(tmp)).rejects.toThrow(WtmError);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("isNoPrFoundError", () => {
+  test("matches gh's real 'no pull requests found' wording, case-insensitively", () => {
+    expect(isNoPrFoundError(`no pull requests found for branch "dev/issue-9-x"`)).toBe(true);
+    expect(isNoPrFoundError(`No Pull Requests Found for branch "dev/issue-9-x"`)).toBe(true);
+    expect(isNoPrFoundError(`No pull request found for branch "dev/issue-9-x"`)).toBe(true);
+  });
+
+  test("does not match unrelated gh failures", () => {
+    expect(isNoPrFoundError("HTTP 401: Bad credentials")).toBe(false);
+    expect(isNoPrFoundError("dial tcp: lookup github.com: no such host")).toBe(false);
+    expect(isNoPrFoundError("")).toBe(false);
+  });
+});
+
+describe("gatherProjectSlots (symlinked worktree paths)", () => {
+  let tmp: string;
+  let repo: string;
+  let realPoolDir: string;
+  let symlinkPoolDir: string;
+  let project: ProjectConfig;
+
+  beforeAll(async () => {
+    tmp = await realpath(await mkdtemp(join(tmpdir(), "wtm-gather-symlink-test-")));
+    repo = join(tmp, "repo");
+    realPoolDir = join(tmp, "worktrees-real");
+    symlinkPoolDir = join(tmp, "worktrees-link");
+    await mkdir(repo, { recursive: true });
+    await mkdir(realPoolDir, { recursive: true });
+    await symlink(realPoolDir, symlinkPoolDir);
+
+    await git(repo, "init", "-q", "-b", "main");
+    await git(repo, "config", "user.email", "test@example.com");
+    await git(repo, "config", "user.name", "Test");
+    await writeFile(join(repo, "README.md"), "hello\n");
+    await git(repo, "add", "README.md");
+    await git(repo, "commit", "-q", "-m", "initial");
+
+    // The worktree is added *through the symlink* — git records this exact
+    // (non-canonical) path in `git worktree list --porcelain`.
+    await git(repo, "worktree", "add", "-q", "-b", "dev/issue-777-symlinked", join(symlinkPoolDir, "slot-1"), "main");
+
+    // Config's poolDir is the realpath-canonicalized form, as `loadConfig`
+    // would produce via `canonicalizeIfExists` — this is exactly the
+    // mismatch that used to make the slot read FREE (nonexistent).
+    project = baseProjectConfig({ repo, poolDir: realPoolDir, poolMax: 1 });
+  });
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("a worktree added through a symlinked pool_dir path is still matched, not FREE/nonexistent", async () => {
+    const states = await gatherProjectSlots(project, { lookupPr: async () => ({ kind: "unknown" }) });
+    const slot1 = states.find((s) => s.slot === 1);
+    expect(slot1?.state).toBe("BUSY");
+    expect(slot1?.ticket).toBe("777");
+    expect(slot1?.dirty).toBe(false);
+
+    // Sanity: the main-checkout match (also going through `canonicalizeIfExists`
+    // now) still works — it would throw "main checkout not reported" if the
+    // fix broke that side of the comparison.
+    const main = states.find((s) => s.slot === "main");
+    expect(main?.state).toBe("BUSY");
+    expect(main?.branch).toBe("main");
   });
 });

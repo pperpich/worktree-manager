@@ -380,8 +380,11 @@ export const DEFAULT_CONFIG_PATH = "~/.config/wtm/config.toml";
 
 /** Canonicalize a path via realpath when it exists (resolving symlinks, e.g.
  * /tmp -> /private/tmp on macOS); return it unchanged when it doesn't —
- * config may legitimately predate directory creation (pool growth). */
-async function canonicalizeIfExists(p: string): Promise<string> {
+ * config may legitimately predate directory creation (pool growth). Exported
+ * so `gather.ts` can canonicalize `git worktree list` entries and lookup
+ * targets the same way `loadConfig` canonicalizes `repo`/`pool_dir`, keeping
+ * both sides of the worktree-path comparison symlink-safe. */
+export async function canonicalizeIfExists(p: string): Promise<string> {
   try {
     return await realpath(p);
   } catch {

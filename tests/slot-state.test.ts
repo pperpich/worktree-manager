@@ -102,6 +102,16 @@ describe("deriveSlotState — one case per state-table row", () => {
     expect(state.state).toBe("BUSY");
     expect(state.pr).toEqual({ kind: "unknown" });
   });
+
+  test("no PR exists for the branch (gh answered authoritatively) is also not-merged (BUSY, not MERGED)", () => {
+    const input = baseInput({
+      git: { exists: true, branch: "dev/issue-213-routing", dirty: false },
+      pr: { kind: "none" },
+    });
+    const state = deriveSlotState(input, TICKET_RE);
+    expect(state.state).toBe("BUSY");
+    expect(state.pr).toEqual({ kind: "none" });
+  });
 });
 
 describe("deriveSlotState — claim cleanup signal", () => {

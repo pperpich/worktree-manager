@@ -10,7 +10,12 @@ import { WtmError } from "../core/errors.ts";
 import { resolveProjectName } from "../core/project.ts";
 import type { SlotState } from "../core/slot-state.ts";
 import { parseArgs } from "./args.ts";
-import { renderGroup, renderTable } from "./table.ts";
+import { renderGroup, renderGroupHeader, renderTable } from "./table.ts";
+
+/** Best-effort human message for an unknown-shaped caught error. */
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 export interface LsOptions {
   /** Injectable for tests, so `ls` tests never shell out to real git/gh. */
@@ -54,15 +59,40 @@ export async function runLs(argv: string[], config: WtmConfig, cwd: string, opts
   }
 
   const sections: string[] = [];
+  let hadFailure = false;
   for (const name of projectNames) {
     const project = config.projects[name]!;
+
     if (args.flags.has("--fetch")) {
-      await fetchMain(project.repo);
+      // A fetch failure (offline, etc.) must not abort `ls` — degrade to
+      // stale Δmain data and warn on stderr, per spec ("say offline rather
+      // than guessing", "degrade gracefully").
+      try {
+        await fetchMain(project.repo);
+      } catch (err) {
+        console.error(`wtm: warning: git fetch failed for ${name} (${errorMessage(err)}); Δmain may be stale`);
+      }
     }
-    const states = await gather(project);
-    sections.push(isAllView ? renderGroup(name, project.repo, project.poolDir, states) : renderTable(states));
+
+    if (isAllView) {
+      // One broken project must not hide every other group in --all: render
+      // its header, note the failure on stderr, and keep going. The scoped
+      // (single-project) view below still throws — there's nothing else to
+      // show there.
+      try {
+        const states = await gather(project);
+        sections.push(renderGroup(name, project.repo, project.poolDir, states));
+      } catch (err) {
+        hadFailure = true;
+        sections.push(renderGroupHeader(name, project.repo, project.poolDir));
+        console.error(`wtm: error: failed to gather slots for ${name}: ${errorMessage(err)}`);
+      }
+    } else {
+      const states = await gather(project);
+      sections.push(renderTable(states));
+    }
   }
 
   console.log(sections.join("\n\n"));
-  return 0;
+  return hadFailure ? 1 : 0;
 }

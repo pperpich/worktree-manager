@@ -55,6 +55,29 @@ async function captureOutput(fn: () => Promise<number>): Promise<{ code: number;
   }
 }
 
+/** Like `captureOutput`, but also stubs `console.error` so tests can assert
+ * on warnings/error notes without them leaking to the real terminal. */
+async function captureOutputAndErrors(
+  fn: () => Promise<number>,
+): Promise<{ code: number; out: string; err: string }> {
+  const origLog = console.log;
+  const origErr = console.error;
+  let out = "";
+  let err = "";
+  console.log = (...args: unknown[]) => {
+    out += args.join(" ") + "\n";
+  };
+  console.error = (...args: unknown[]) => {
+    err += args.join(" ") + "\n";
+  };
+  try {
+    return { code: await fn(), out, err };
+  } finally {
+    console.log = origLog;
+    console.error = origErr;
+  }
+}
+
 describe("runLs", () => {
   test("scoped to the inferred project: renders a bare table, no group header", async () => {
     const calls: string[] = [];
@@ -139,5 +162,42 @@ describe("runLs", () => {
   test("rejects stray positional arguments", async () => {
     const gather = async (p: ProjectConfig) => fakeStates(p.name);
     await expect(runLs(["bogus"], config(), "/home/tester/code/myapp", { gather })).rejects.toThrow(WtmError);
+  });
+
+  test("--fetch: a fetchMain failure degrades to stale data instead of aborting ls", async () => {
+    const gather = async (p: ProjectConfig) => fakeStates(p.name);
+    const fetchMain = async () => {
+      throw new Error("network unreachable");
+    };
+    const { code, out, err } = await captureOutputAndErrors(() =>
+      runLs(["--fetch"], config(), "/home/tester/code/myapp", { gather, fetchMain }),
+    );
+    expect(code).toBe(0);
+    expect(out).toContain("SLOT");
+    expect(out).toContain("BUSY");
+    expect(err).toContain("wtm: warning:");
+    expect(err).toContain("myapp");
+    expect(err).toContain("network unreachable");
+  });
+
+  test("--all: one project's gather failure doesn't hide the others, and exit code is 1", async () => {
+    const gather = async (p: ProjectConfig) => {
+      if (p.name === "myapp") throw new Error("git worktree list failed: not a git repo");
+      return fakeStates(p.name);
+    };
+    const { code, out, err } = await captureOutputAndErrors(() =>
+      runLs(["--all"], config(), "/home/tester/code/myapp", { gather }),
+    );
+    expect(code).toBe(1);
+    // The broken project still gets its header line...
+    expect(out).toContain("myapp");
+    expect(out).toContain("pool: /home/tester/code/worktrees");
+    // ...but no table rows for it, while the healthy project's table is intact.
+    expect(out).toContain("otherapp");
+    expect(out).toContain("pool: /home/tester/work/otherapp-trees");
+    expect(out).toContain("BUSY");
+    expect(err).toContain("wtm: error:");
+    expect(err).toContain("myapp");
+    expect(err).toContain("git worktree list failed: not a git repo");
   });
 });

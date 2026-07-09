@@ -13,6 +13,7 @@ function formatTicket(s: SlotState): string {
 
 function formatPr(s: SlotState): string {
   if (s.pr === undefined) return "—";
+  if (s.pr.kind === "none") return "—";
   if (s.pr.kind === "unknown") return "?";
   return `#${s.pr.number} ${s.pr.state}`;
 }
@@ -54,9 +55,16 @@ export function renderTable(states: SlotState[]): string {
   return [formatRow(HEADERS), ...rows.map(formatRow)].join("\n");
 }
 
+/** The `--all` view's per-group header line (project name, repo path,
+ * pool_dir). Exported on its own so `ls` can render it standalone when a
+ * project's gather fails — the group still gets a header, just no table. */
+export function renderGroupHeader(name: string, repo: string, poolDir: string): string {
+  return `${name}  ${repo}  pool: ${poolDir}`;
+}
+
 /** Render the `--all` view: one header line (project name, repo path,
  * pool_dir) followed by that project's table, per group, blank-line
  * separated. */
 export function renderGroup(name: string, repo: string, poolDir: string, states: SlotState[]): string {
-  return `${name}  ${repo}  pool: ${poolDir}\n${renderTable(states)}`;
+  return `${renderGroupHeader(name, repo, poolDir)}\n${renderTable(states)}`;
 }

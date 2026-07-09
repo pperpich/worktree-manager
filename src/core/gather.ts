@@ -6,8 +6,8 @@
  * calls the pure `deriveSlotState` and performs the spec's one sanctioned
  * write (deleting a stale `.wtm-claim` once its branch is observed).
  */
-import { join, resolve } from "node:path";
-import type { ProjectConfig } from "./config.ts";
+import { join } from "node:path";
+import { canonicalizeIfExists, type ProjectConfig } from "./config.ts";
 import { WtmError } from "./errors.ts";
 import {
   deriveSlotState,
@@ -41,9 +41,17 @@ export async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> 
   return parseWorktreePorcelain(result.stdout.toString());
 }
 
-/** Whether `worktreePath` has uncommitted changes (tracked or untracked). */
+/** Whether `worktreePath` has uncommitted changes (tracked or untracked).
+ * Throws `WtmError` if git itself fails (e.g. a corrupted worktree, or a
+ * `.git` file pointing nowhere) — a failure here must not silently read as
+ * "clean", which could make a broken worktree look `FREE`. */
 export async function isDirty(worktreePath: string): Promise<boolean> {
   const result = await Bun.$`git -C ${worktreePath} status --porcelain`.quiet().nothrow();
+  if (result.exitCode !== 0) {
+    throw new WtmError(
+      `'git status' failed in ${worktreePath}: ${result.stderr.toString().trim() || `exit code ${result.exitCode}`}`,
+    );
+  }
   return result.stdout.toString().trim().length > 0;
 }
 
@@ -100,15 +108,28 @@ export async function deleteClaimFile(dirPath: string): Promise<void> {
   }
 }
 
+/** True when `gh pr view`'s stderr says — authoritatively — that no PR
+ * exists for the branch, as opposed to any other failure (offline, no `gh`
+ * binary, auth error, ...). Matched loosely (case-insensitive substring, gh
+ * phrases it e.g. `no pull requests found for branch "foo"`) so it stays
+ * robust to minor wording changes across `gh` versions. Exported purely so
+ * it's unit-testable without shelling out to a real `gh`. */
+export function isNoPrFoundError(stderr: string): boolean {
+  return /no pull requests? found/i.test(stderr);
+}
+
 /** `gh pr view <branch> --json number,state` run from inside the worktree
- * (so `gh` infers the remote). Never throws: no `gh` binary, no network, and
- * "no PR for this branch" all degrade to `{ kind: "unknown" }` per the
- * spec's offline semantics — unknown PR state is always treated as
- * not-merged. */
+ * (so `gh` infers the remote). Never throws: no `gh` binary or network
+ * degrades to `{ kind: "unknown" }` (offline semantics — unknown PR state is
+ * always treated as not-merged), but "no PR for this branch" is a real,
+ * offline-independent answer from `gh` and is reported distinctly as
+ * `{ kind: "none" }` so it doesn't render the same `?` as "can't tell". */
 export async function lookupPr(worktreePath: string, branch: string): Promise<PrLookup> {
   try {
     const result = await Bun.$`gh pr view ${branch} --json number,state`.cwd(worktreePath).quiet().nothrow();
-    if (result.exitCode !== 0) return { kind: "unknown" };
+    if (result.exitCode !== 0) {
+      return isNoPrFoundError(result.stderr.toString()) ? { kind: "none" } : { kind: "unknown" };
+    }
     const data = JSON.parse(result.stdout.toString()) as { number?: unknown; state?: unknown };
     if (
       typeof data.number !== "number" ||
@@ -123,7 +144,10 @@ export async function lookupPr(worktreePath: string, branch: string): Promise<Pr
 }
 
 export interface GatherOptions {
-  /** Injectable for tests so they never shell out to the real `gh`. */
+  /** Injectable for tests so they never shell out to the real `gh`. A thrown
+   * error is caught by `gatherProjectSlots` and degraded to
+   * `{ kind: "unknown" }`, matching the real `lookupPr`'s never-throw
+   * contract — implementations don't need their own try/catch. */
   lookupPr?: (worktreePath: string, branch: string) => Promise<PrLookup>;
 }
 
@@ -145,9 +169,18 @@ export async function gatherProjectSlots(project: ProjectConfig, opts: GatherOpt
   const lookup = opts.lookupPr ?? lookupPr;
 
   const worktrees = await listWorktrees(project.repo);
-  const byPath = new Map(worktrees.map((w) => [resolve(w.path), w] as const));
+  // `git worktree list` entries may have been recorded through a symlinked
+  // path (e.g. a worktree added via a symlink into pool_dir); config's
+  // repo/poolDir are already realpath-canonicalized by `loadConfig`. Both
+  // sides of the lookup must be canonical or a symlinked worktree reads as
+  // nonexistent => FREE. `canonicalizeIfExists` falls back to the raw path
+  // when realpath fails, e.g. a prunable worktree whose dir is gone.
+  const byPath = new Map(
+    await Promise.all(worktrees.map(async (w) => [await canonicalizeIfExists(w.path), w] as const)),
+  );
 
-  if (!byPath.has(resolve(project.repo))) {
+  const canonicalRepo = await canonicalizeIfExists(project.repo);
+  if (!byPath.has(canonicalRepo)) {
     throw new WtmError(`main checkout not reported by 'git worktree list' at ${project.repo}`);
   }
 
@@ -159,7 +192,7 @@ export async function gatherProjectSlots(project: ProjectConfig, opts: GatherOpt
 
   const factsList = await Promise.all(
     targets.map(async (target) => {
-      const entry = byPath.get(resolve(target.path));
+      const entry = byPath.get(await canonicalizeIfExists(target.path));
       if (entry === undefined) {
         const git: WorktreeFacts = { exists: false };
         return { target, git, claim: undefined as ClaimFile | undefined };
@@ -175,7 +208,16 @@ export async function gatherProjectSlots(project: ProjectConfig, opts: GatherOpt
   );
 
   const prList = await Promise.all(
-    factsList.map((f) => (f.git.exists && f.git.branch !== undefined ? lookup(f.target.path, f.git.branch) : undefined)),
+    factsList.map(async (f) => {
+      if (!f.git.exists || f.git.branch === undefined) return undefined;
+      try {
+        return await lookup(f.target.path, f.git.branch);
+      } catch {
+        // Injected test lookups aren't guaranteed to honor the real
+        // `lookupPr`'s never-throw contract; degrade the same way it does.
+        return { kind: "unknown" } as PrLookup;
+      }
+    }),
   );
 
   const inputs: SlotGatherInput[] = factsList.map((f, i) => ({

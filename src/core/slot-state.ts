@@ -15,12 +15,19 @@ export interface AheadBehind {
   behind: number;
 }
 
-/** Result of a `gh pr view` lookup for a checked-out branch. `unknown`
- * covers every degraded case per spec — offline, no `gh` binary, no PR for
- * the branch, or any other lookup failure — and is always treated as "not
- * merged". */
+/** Result of a `gh pr view` lookup for a checked-out branch.
+ * - `known`: `gh` answered with a real PR and its state.
+ * - `none`: `gh` answered authoritatively that no PR exists for the branch
+ *   — a real (not degraded) result, distinct from `unknown`.
+ * - `unknown`: every degraded case per spec — offline, no `gh` binary, or
+ *   any other lookup failure.
+ *
+ * `none` and `unknown` both count as "not merged" for state derivation, but
+ * render differently (`—` vs `?`) — `unknown` alone means "offline, PR
+ * state unknown" per the spec's offline semantics. */
 export type PrLookup =
   | { kind: "known"; number: number; state: "OPEN" | "CLOSED" | "MERGED" }
+  | { kind: "none" }
   | { kind: "unknown" };
 
 /** Parsed contents of a `.wtm-claim` file. */
