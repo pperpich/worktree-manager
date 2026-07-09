@@ -39,13 +39,13 @@ dirs, never live project checkouts.
 - [x] tests: one case per state-table row, driven by fixture inputs (no live git)
 
 ## M4 — Mutating commands
-- [ ] exclusive lockfile in `pool_dir` around all mutating commands
-- [ ] planner pattern: plan (list of steps) → print → confirm → execute
-- [ ] `wtm new` (claim file, env refresh, `setup_cmd`, handoff block)
-- [ ] `wtm free` (dirty/unpushed refusals, `--force`, claim removal,
+- [x] exclusive lockfile in `pool_dir` around all mutating commands
+- [x] planner pattern: plan (list of steps) → print → confirm → execute
+- [x] `wtm new` (claim file, env refresh, `setup_cmd`, handoff block)
+- [x] `wtm free` (dirty/unpushed refusals, `--force`, claim removal,
       `git branch -D` gated on `gh` merged status)
-- [ ] `wtm rm` (+ `git worktree prune`)
-- [ ] `wtm sync-env [slot|NN]`
+- [x] `wtm rm` (+ `git worktree prune`)
+- [x] `wtm sync-env [slot|NN]`
 
 ## M5 — Doctor & open
 - [ ] `wtm doctor`: all checks from the spec, read-only, non-zero exit on findings

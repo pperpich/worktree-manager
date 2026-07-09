@@ -108,6 +108,66 @@ export async function deleteClaimFile(dirPath: string): Promise<void> {
   }
 }
 
+/** Write `.wtm-claim` (ticket + timestamp) into `dirPath` — the one write
+ * `wtm new` performs before any git-visible artifact (a cut branch) exists,
+ * per the spec's claim-breadcrumb mechanism. `claimedAt` is injectable for
+ * tests; defaults to the real current time. Grouped here with
+ * `readClaimFile`/`deleteClaimFile` since all three share the claim file's
+ * name and JSON shape. */
+export async function writeClaimFile(
+  dirPath: string,
+  ticket: string,
+  claimedAt: string = new Date().toISOString(),
+): Promise<void> {
+  const claim: ClaimFile = { ticket, claimedAt };
+  await Bun.write(join(dirPath, CLAIM_FILE_NAME), JSON.stringify(claim));
+}
+
+/** Raw `git status --porcelain` text for `worktreePath` — used by `free`/`rm`
+ * to show exactly what a `--force` run would discard, per spec. Kept
+ * separate from `isDirty` (which only needs the boolean) so `ls`'s gather
+ * path never pays for text it doesn't use. Throws `WtmError` on git failure,
+ * matching `isDirty`'s convention. */
+export async function gitStatusPorcelain(worktreePath: string): Promise<string> {
+  const result = await Bun.$`git -C ${worktreePath} status --porcelain`.quiet().nothrow();
+  if (result.exitCode !== 0) {
+    throw new WtmError(
+      `'git status' failed in ${worktreePath}: ${result.stderr.toString().trim() || `exit code ${result.exitCode}`}`,
+    );
+  }
+  return result.stdout.toString();
+}
+
+/** Count of commits on HEAD not present on the branch's upstream (`@{u}`) —
+ * the genuinely-unpushed work `free`/`rm` must not silently discard. Returns
+ * `undefined` when there's no upstream configured at all (never fetched/
+ * pushed), which callers should treat the same as "has unpushed commits":
+ * there's no remote copy to fall back on either way. */
+export async function unpushedCommitCount(worktreePath: string): Promise<number | undefined> {
+  const upstream = await Bun.$`git -C ${worktreePath} rev-parse --abbrev-ref --symbolic-full-name @{u}`
+    .quiet()
+    .nothrow();
+  if (upstream.exitCode !== 0) return undefined;
+  const result = await Bun.$`git -C ${worktreePath} rev-list --count @{u}..HEAD`.quiet().nothrow();
+  if (result.exitCode !== 0) return undefined;
+  const n = Number(result.stdout.toString().trim());
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** Oneline subjects of the commits `unpushedCommitCount` counts — for
+ * printing exactly what a `--force` free/rm would strand. Empty when there's
+ * no upstream or the lookup fails (the count already degrades the same way;
+ * this just has nothing to list). */
+export async function unpushedCommitLog(worktreePath: string): Promise<string[]> {
+  const result = await Bun.$`git -C ${worktreePath} log --oneline @{u}..HEAD`.quiet().nothrow();
+  if (result.exitCode !== 0) return [];
+  return result.stdout
+    .toString()
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+}
+
 /** True when `gh pr view`'s stderr says — authoritatively — that no PR
  * exists for the branch, as opposed to any other failure (offline, no `gh`
  * binary, auth error, ...). Matched loosely (case-insensitive substring, gh
