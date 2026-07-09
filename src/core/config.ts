@@ -1,0 +1,390 @@
+import { homedir } from "node:os";
+import { isAbsolute, resolve, sep } from "node:path";
+import { WtmError } from "./errors.ts";
+
+/** Raised for any structural/type/value problem in `config.toml`, or for
+ * port-range collisions found on every config load. Always carries a
+ * human-readable message naming the offending project(s)/field(s)/port(s). */
+export class WtmConfigError extends WtmError {
+  readonly issues: string[];
+
+  constructor(issues: string[]) {
+    super(
+      issues.length === 1
+        ? issues[0]!
+        : `invalid wtm config (${issues.length} issues):\n` +
+            issues.map((issue) => `  - ${issue}`).join("\n"),
+    );
+    this.name = "WtmConfigError";
+    this.issues = issues;
+  }
+}
+
+export interface DoctorEnvConfig {
+  /** Path (relative to repo root) of the env file that holds the allowlist var. */
+  file: string;
+  /** Name of the env var holding the comma/space-separated allowlist. */
+  var: string;
+}
+
+export interface ProjectConfig {
+  /** Key under [projects.<name>] — not stored in the TOML value itself. */
+  name: string;
+  /** Absolute path to the main checkout, `~` expanded. */
+  repo: string;
+  /** Absolute path to the directory holding slot worktrees, `~` expanded. */
+  poolDir: string;
+  /** Max number of slots; slot k lives at pool_dir/slot-k, port port_base+k. */
+  poolMax: number;
+  /** Slot k's dev-server port is portBase + k. */
+  portBase: number;
+  /** Dev-server port of the main checkout (display only, still port-checked). */
+  mainPort: number;
+  /** Ref new slots are checked out against, e.g. "origin/main". */
+  defaultRef: string;
+  /** Regex (as source text) used to pull a ticket number out of a branch name. */
+  ticketRe: string;
+  /** Gitignored env files refreshed from the main checkout on `wtm new`. */
+  envFiles: string[];
+  /** Shell command run in a freshly-assigned slot, e.g. "cd web && yarn install". */
+  setupCmd: string;
+  /** Optional template for `wtm open`; supports {path}/{port}/{slot}. */
+  openCmd?: string;
+  /** Optional message printed by `wtm new` after handoff. */
+  handoffMsg?: string;
+  /** URLs `wtm doctor` checks for reachability. */
+  doctorUrls: string[];
+  /** Where/what env var `wtm doctor` checks the pool's ports are allowlisted in. */
+  doctorEnv: DoctorEnvConfig;
+}
+
+export interface WtmConfig {
+  projects: Record<string, ProjectConfig>;
+  /** Optional reserved port for the future web UI; validated for disjointness too. */
+  uiPort?: number;
+}
+
+const MIN_PORT = 1;
+const MAX_PORT = 65535;
+
+/** Expand a leading `~` (or `~/...`) to `home`, then resolve to an absolute
+ * path. Non-tilde relative paths are resolved against `home` too — config
+ * paths are always meant to be absolute or home-relative, never cwd-relative,
+ * so this keeps config parsing independent of the process's cwd. */
+export function expandPath(p: string, home: string = homedir()): string {
+  let expanded = p;
+  if (expanded === "~") {
+    expanded = home;
+  } else if (expanded.startsWith("~/")) {
+    expanded = home + expanded.slice(1);
+  }
+  return isAbsolute(expanded) ? resolve(expanded) : resolve(home, expanded);
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isPositiveInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v > 0;
+}
+
+function isPort(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= MIN_PORT && v <= MAX_PORT;
+}
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0;
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+/** Pull a required string field, recording an issue (and returning
+ * undefined) if it's missing or the wrong type. */
+function reqString(
+  obj: Record<string, unknown>,
+  key: string,
+  prefix: string,
+  issues: string[],
+): string | undefined {
+  const v = obj[key];
+  if (!isNonEmptyString(v)) {
+    issues.push(`${prefix}.${key} must be a non-empty string (got ${describe(v)})`);
+    return undefined;
+  }
+  return v;
+}
+
+function reqPort(
+  obj: Record<string, unknown>,
+  key: string,
+  prefix: string,
+  issues: string[],
+): number | undefined {
+  const v = obj[key];
+  if (!isPort(v)) {
+    issues.push(
+      `${prefix}.${key} must be an integer port in [${MIN_PORT}, ${MAX_PORT}] (got ${describe(v)})`,
+    );
+    return undefined;
+  }
+  return v;
+}
+
+function reqPositiveInt(
+  obj: Record<string, unknown>,
+  key: string,
+  prefix: string,
+  issues: string[],
+): number | undefined {
+  const v = obj[key];
+  if (!isPositiveInt(v)) {
+    issues.push(`${prefix}.${key} must be a positive integer (got ${describe(v)})`);
+    return undefined;
+  }
+  return v;
+}
+
+function reqStringArray(
+  obj: Record<string, unknown>,
+  key: string,
+  prefix: string,
+  issues: string[],
+): string[] | undefined {
+  const v = obj[key];
+  if (!isStringArray(v)) {
+    issues.push(`${prefix}.${key} must be an array of strings (got ${describe(v)})`);
+    return undefined;
+  }
+  return v;
+}
+
+function optString(obj: Record<string, unknown>, key: string, prefix: string, issues: string[]): string | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (!isNonEmptyString(v)) {
+    issues.push(`${prefix}.${key} must be a non-empty string when present (got ${describe(v)})`);
+    return undefined;
+  }
+  return v;
+}
+
+function describe(v: unknown): string {
+  if (v === undefined) return "undefined";
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "an array";
+  if (typeof v === "object") return "a table";
+  return JSON.stringify(v);
+}
+
+function parseDoctorEnv(
+  obj: Record<string, unknown>,
+  prefix: string,
+  issues: string[],
+): DoctorEnvConfig | undefined {
+  const v = obj.doctor_env;
+  if (!isPlainObject(v)) {
+    issues.push(`${prefix}.doctor_env must be a table with 'file' and 'var' string keys (got ${describe(v)})`);
+    return undefined;
+  }
+  const file = reqString(v, "file", `${prefix}.doctor_env`, issues);
+  const varName = reqString(v, "var", `${prefix}.doctor_env`, issues);
+  if (file === undefined || varName === undefined) return undefined;
+  return { file, var: varName };
+}
+
+function parseProject(
+  name: string,
+  raw: unknown,
+  home: string,
+  issues: string[],
+): ProjectConfig | undefined {
+  const prefix = `projects.${name}`;
+  if (!isPlainObject(raw)) {
+    issues.push(`${prefix} must be a table`);
+    return undefined;
+  }
+
+  const before = issues.length;
+
+  const repoRaw = reqString(raw, "repo", prefix, issues);
+  const poolDirRaw = reqString(raw, "pool_dir", prefix, issues);
+  const poolMax = reqPositiveInt(raw, "pool_max", prefix, issues);
+  const portBase = reqPort(raw, "port_base", prefix, issues);
+  const mainPort = reqPort(raw, "main_port", prefix, issues);
+  const defaultRef = reqString(raw, "default_ref", prefix, issues);
+  const ticketRe = reqString(raw, "ticket_re", prefix, issues);
+  const envFiles = reqStringArray(raw, "env_files", prefix, issues);
+  const setupCmd = reqString(raw, "setup_cmd", prefix, issues);
+  const doctorUrls = reqStringArray(raw, "doctor_urls", prefix, issues);
+  const doctorEnv = parseDoctorEnv(raw, prefix, issues);
+  const openCmd = optString(raw, "open_cmd", prefix, issues);
+  const handoffMsg = optString(raw, "handoff_msg", prefix, issues);
+
+  if (ticketRe !== undefined) {
+    try {
+      new RegExp(ticketRe);
+    } catch (err) {
+      issues.push(`${prefix}.ticket_re is not a valid regular expression: ${(err as Error).message}`);
+    }
+  }
+
+  if (portBase !== undefined && poolMax !== undefined && portBase + poolMax > MAX_PORT) {
+    issues.push(
+      `${prefix}: port_base (${portBase}) + pool_max (${poolMax}) exceeds the maximum valid port ${MAX_PORT}`,
+    );
+  }
+
+  // If anything above failed, bail out for this project rather than
+  // constructing a partially-valid record.
+  if (issues.length > before) return undefined;
+
+  return {
+    name,
+    repo: expandPath(repoRaw!, home),
+    poolDir: expandPath(poolDirRaw!, home),
+    poolMax: poolMax!,
+    portBase: portBase!,
+    mainPort: mainPort!,
+    defaultRef: defaultRef!,
+    ticketRe: ticketRe!,
+    envFiles: envFiles!,
+    setupCmd: setupCmd!,
+    openCmd,
+    handoffMsg,
+    doctorUrls: doctorUrls!,
+    doctorEnv: doctorEnv!,
+  };
+}
+
+export interface ParseConfigOptions {
+  /** Home directory used to expand `~` in paths; defaults to the real home
+   * dir. Tests should override this to avoid depending on (or touching) the
+   * real filesystem. */
+  home?: string;
+}
+
+/** Pure validation/transformation of an already-TOML-parsed value into a
+ * `WtmConfig`. Throws `WtmConfigError` (never prints, never exits) on any
+ * structural, type, or value problem — including port overlap, which this
+ * always checks before returning. */
+export function parseConfig(raw: unknown, opts: ParseConfigOptions = {}): WtmConfig {
+  const home = opts.home ?? homedir();
+  const issues: string[] = [];
+
+  if (!isPlainObject(raw)) {
+    throw new WtmConfigError(["config root must be a TOML table"]);
+  }
+
+  const rawProjects = raw.projects;
+  if (!isPlainObject(rawProjects) || Object.keys(rawProjects).length === 0) {
+    throw new WtmConfigError([
+      "config must define at least one [projects.<name>] block",
+    ]);
+  }
+
+  const projects: Record<string, ProjectConfig> = {};
+  for (const name of Object.keys(rawProjects)) {
+    const project = parseProject(name, rawProjects[name], home, issues);
+    if (project !== undefined) {
+      projects[name] = project;
+    }
+  }
+
+  let uiPort: number | undefined;
+  const rawGlobal = raw.global;
+  if (rawGlobal !== undefined) {
+    if (!isPlainObject(rawGlobal)) {
+      issues.push(`global must be a table (got ${describe(rawGlobal)})`);
+    } else if (rawGlobal.ui_port !== undefined) {
+      uiPort = reqPort(rawGlobal, "ui_port", "global", issues);
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new WtmConfigError(issues);
+  }
+
+  const config: WtmConfig = { projects, uiPort };
+  checkPortDisjointness(config);
+  return config;
+}
+
+interface PortClaim {
+  port: number;
+  owner: string;
+  kind: string;
+}
+
+/** Every project statically claims `[port_base+1, port_base+pool_max]` plus
+ * its `main_port`; `[global].ui_port` claims one more. This verifies all
+ * claimed ports — across every project — are pairwise disjoint, and throws a
+ * `WtmConfigError` naming every colliding project/port if not. Exported so
+ * `wtm doctor` (M5) can run the same check ad hoc, per spec. */
+export function checkPortDisjointness(config: WtmConfig): void {
+  const claims: PortClaim[] = [];
+
+  for (const [name, project] of Object.entries(config.projects)) {
+    for (let slot = 1; slot <= project.poolMax; slot++) {
+      claims.push({ port: project.portBase + slot, owner: name, kind: `slot ${slot}` });
+    }
+    claims.push({ port: project.mainPort, owner: name, kind: "main_port" });
+  }
+
+  if (config.uiPort !== undefined) {
+    claims.push({ port: config.uiPort, owner: "global", kind: "ui_port" });
+  }
+
+  const byPort = new Map<number, PortClaim[]>();
+  for (const claim of claims) {
+    const list = byPort.get(claim.port);
+    if (list) {
+      list.push(claim);
+    } else {
+      byPort.set(claim.port, [claim]);
+    }
+  }
+
+  const issues: string[] = [];
+  for (const port of [...byPort.keys()].sort((a, b) => a - b)) {
+    const claimants = byPort.get(port)!;
+    if (claimants.length > 1) {
+      const desc = claimants.map((c) => `${c.owner} (${c.kind})`).join(" and ");
+      issues.push(`port ${port} is claimed by more than one source: ${desc}`);
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new WtmConfigError(issues);
+  }
+}
+
+export const DEFAULT_CONFIG_PATH = "~/.config/wtm/config.toml";
+
+/** Read + parse + validate the config file at `path` (default
+ * `~/.config/wtm/config.toml`). The only `core/` function that touches the
+ * filesystem for config; everything else here is pure. */
+export async function loadConfig(path: string = expandPath(DEFAULT_CONFIG_PATH)): Promise<WtmConfig> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    throw new WtmConfigError([`config file not found: ${path}`]);
+  }
+
+  const text = await file.text();
+  let raw: unknown;
+  try {
+    raw = Bun.TOML.parse(text);
+  } catch (err) {
+    throw new WtmConfigError([`failed to parse TOML at ${path}: ${(err as Error).message}`]);
+  }
+
+  return parseConfig(raw);
+}
+
+/** Path helpers shared with `core/project.ts`. */
+export function isPathInside(candidate: string, root: string): boolean {
+  const normalizedRoot = root.endsWith(sep) ? root : root + sep;
+  return candidate === root || candidate.startsWith(normalizedRoot);
+}

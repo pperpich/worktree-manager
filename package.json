@@ -1,0 +1,19 @@
+{
+  "name": "wtm",
+  "version": "0.1.0",
+  "description": "Worktree Slot Manager — computer-level CLI for managing a pool of reusable git worktree slots.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "wtm": "./bin/wtm"
+  },
+  "scripts": {
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}

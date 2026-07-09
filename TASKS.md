@@ -16,16 +16,16 @@ stream, no ports/env to isolate). M3's tests must use fixture repos in temp
 dirs, never live project checkouts.
 
 ## M1 — Scaffold
-- [ ] `bun init`: tsconfig, `src/core/` + `src/cli/` layout, `wtm` bin entry
-- [ ] symlink `wtm` onto PATH; `wtm --version` works
-- [ ] `bun test` wired with one real test
+- [x] `bun init`: tsconfig, `src/core/` + `src/cli/` layout, `wtm` bin entry
+- [x] symlink `wtm` onto PATH; `wtm --version` works
+- [x] `bun test` wired with one real test
 
 ## M2 — Config
-- [ ] TOML loader for `~/.config/wtm/config.toml` + schema validation
-- [ ] port disjointness check (all projects' ranges + `main_port`s + `ui_port`),
+- [x] TOML loader for `~/.config/wtm/config.toml` + schema validation
+- [x] port disjointness check (all projects' ranges + `main_port`s + `ui_port`),
       loud error on overlap
-- [ ] project inference from cwd; `-p <project>` override
-- [ ] tests: valid config, overlapping ranges, missing/bad fields
+- [x] project inference from cwd; `-p <project>` override
+- [x] tests: valid config, overlapping ranges, missing/bad fields
 
 ## M3 — Read-only core (state derivation)
 - [ ] input gathering: `git worktree list`, per-slot status/branch/ahead-behind,
