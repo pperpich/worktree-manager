@@ -22,6 +22,27 @@ import { parseWorktreePorcelain, type WorktreeEntry } from "./worktree.ts";
 
 const CLAIM_FILE_NAME = ".wtm-claim";
 
+/** The exact `git status --porcelain` line for an untracked slot-root
+ * `.wtm-claim` file. Filtered out of both `isDirty` and
+ * `gitStatusPorcelain`: the spec calls the claim file "gitignored", but
+ * adoption is config-only ("adding a project must never require touching
+ * the code"), so an adopted repo may not actually ignore it — a CLAIMED
+ * slot (claim written, no branch cut yet) must not read DIRTY, and a
+ * `--force` free/rm must never list it as something that would be
+ * discarded. Only this exact top-level entry is filtered; a same-named
+ * file nested in a subdirectory (unrelated to wtm) is untouched. */
+const CLAIM_FILE_PORCELAIN_LINE = `?? ${CLAIM_FILE_NAME}`;
+
+/** Strips the untracked slot-root `.wtm-claim` line from raw
+ * `git status --porcelain` output, if present. See
+ * `CLAIM_FILE_PORCELAIN_LINE`. */
+function filterClaimFileEntry(porcelain: string): string {
+  return porcelain
+    .split("\n")
+    .filter((line) => line !== CLAIM_FILE_PORCELAIN_LINE)
+    .join("\n");
+}
+
 /** Slot `n`'s worktree dir, e.g. `pool_dir/slot-3`. */
 export function slotPath(project: ProjectConfig, n: number): string {
   return join(project.poolDir, `slot-${n}`);
@@ -42,6 +63,8 @@ export async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> 
 }
 
 /** Whether `worktreePath` has uncommitted changes (tracked or untracked).
+ * An untracked slot-root `.wtm-claim` (see `CLAIM_FILE_PORCELAIN_LINE`)
+ * never counts — a CLAIMED slot with no branch cut yet must read clean.
  * Throws `WtmError` if git itself fails (e.g. a corrupted worktree, or a
  * `.git` file pointing nowhere) — a failure here must not silently read as
  * "clean", which could make a broken worktree look `FREE`. */
@@ -52,7 +75,7 @@ export async function isDirty(worktreePath: string): Promise<boolean> {
       `'git status' failed in ${worktreePath}: ${result.stderr.toString().trim() || `exit code ${result.exitCode}`}`,
     );
   }
-  return result.stdout.toString().trim().length > 0;
+  return filterClaimFileEntry(result.stdout.toString()).trim().length > 0;
 }
 
 /** Ahead/behind of HEAD vs `defaultRef`. Returns undefined if it can't be
@@ -124,10 +147,12 @@ export async function writeClaimFile(
 }
 
 /** Raw `git status --porcelain` text for `worktreePath` — used by `free`/`rm`
- * to show exactly what a `--force` run would discard, per spec. Kept
- * separate from `isDirty` (which only needs the boolean) so `ls`'s gather
- * path never pays for text it doesn't use. Throws `WtmError` on git failure,
- * matching `isDirty`'s convention. */
+ * to show exactly what a `--force` run would discard, per spec. An
+ * untracked slot-root `.wtm-claim` is filtered out (see `isDirty`) so it's
+ * never listed as something `--force` would discard. Kept separate from
+ * `isDirty` (which only needs the boolean) so `ls`'s gather path never pays
+ * for text it doesn't use. Throws `WtmError` on git failure, matching
+ * `isDirty`'s convention. */
 export async function gitStatusPorcelain(worktreePath: string): Promise<string> {
   const result = await Bun.$`git -C ${worktreePath} status --porcelain`.quiet().nothrow();
   if (result.exitCode !== 0) {
@@ -135,7 +160,7 @@ export async function gitStatusPorcelain(worktreePath: string): Promise<string> 
       `'git status' failed in ${worktreePath}: ${result.stderr.toString().trim() || `exit code ${result.exitCode}`}`,
     );
   }
-  return result.stdout.toString();
+  return filterClaimFileEntry(result.stdout.toString());
 }
 
 /** Count of commits on HEAD not present on the branch's upstream (`@{u}`) —

@@ -3,7 +3,14 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gatherProjectSlots, isDirty, isNoPrFoundError, listWorktrees, slotPath } from "../src/core/gather.ts";
+import {
+  gatherProjectSlots,
+  gitStatusPorcelain,
+  isDirty,
+  isNoPrFoundError,
+  listWorktrees,
+  slotPath,
+} from "../src/core/gather.ts";
 import { parseWorktreePorcelain } from "../src/core/worktree.ts";
 import { WtmError } from "../src/core/errors.ts";
 import type { ProjectConfig } from "../src/core/config.ts";
@@ -197,6 +204,55 @@ describe("isDirty", () => {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("isDirty / gitStatusPorcelain and the untracked .wtm-claim exclusion", () => {
+  // Adoption is config-only ("adding a project must never require touching
+  // the code"), so a project's real repo may not gitignore `.wtm-claim` even
+  // though the spec calls it "gitignored". A CLAIMED slot (claim written,
+  // branch not yet cut) leaves it untracked — it must never count as dirty,
+  // nor show up in a --force discard listing.
+  let tmp: string;
+  let repo: string;
+  let worktree: string;
+
+  beforeAll(async () => {
+    tmp = await realpath(await mkdtemp(join(tmpdir(), "wtm-claim-dirty-test-")));
+    repo = join(tmp, "repo");
+    worktree = join(tmp, "worktree");
+    await mkdir(repo, { recursive: true });
+
+    await git(repo, "init", "-q", "-b", "main");
+    await git(repo, "config", "user.email", "test@example.com");
+    await git(repo, "config", "user.name", "Test");
+    await writeFile(join(repo, "README.md"), "hello\n");
+    await git(repo, "add", "README.md");
+    await git(repo, "commit", "-q", "-m", "initial");
+
+    await git(repo, "worktree", "add", "-q", "--detach", worktree, "main");
+  });
+
+  afterAll(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  test("a worktree whose only untracked file is .wtm-claim reads clean, not dirty", async () => {
+    await writeFile(
+      join(worktree, ".wtm-claim"),
+      JSON.stringify({ ticket: "999", claimedAt: "2026-07-01T00:00:00.000Z" }),
+    );
+    expect(await isDirty(worktree)).toBe(false);
+    expect((await gitStatusPorcelain(worktree)).trim()).toBe("");
+  });
+
+  test("a worktree with .wtm-claim plus another untracked file reads dirty, and the porcelain detail excludes .wtm-claim", async () => {
+    await writeFile(join(worktree, "scratch.txt"), "wip\n");
+    expect(await isDirty(worktree)).toBe(true);
+    const detail = await gitStatusPorcelain(worktree);
+    expect(detail).toContain("scratch.txt");
+    expect(detail).not.toContain(".wtm-claim");
+    await rm(join(worktree, "scratch.txt"));
   });
 });
 

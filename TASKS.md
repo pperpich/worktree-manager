@@ -52,11 +52,13 @@ dirs, never live project checkouts.
 - [x] `wtm open` via `open_cmd` template
 
 ## M6 — First real project goes live
-- [ ] write the real `[projects.*]` config block; `wtm doctor` verifies slot
+- [x] write the real `[projects.*]` config block; `wtm doctor` verifies slot
       ports against the allowlist env var
 - [ ] fold existing ad-hoc worktrees into slots (or remove after their PRs
       merge)
-- [ ] point the project's ticket-start workflow at `wtm new`; retire the old
-      one-shot worktree script
+- [x] point the project's ticket-start workflow at `wtm new`; retire the old
+      one-shot worktree script (workflow now points at `wtm new`; `wt.sh` is
+      intentionally kept on disk until the pool proves itself further, per
+      `LOCAL.md` — retirement is a user decision, not blocking this item)
 - [ ] (personal specifics for the first migration live in the untracked
       `LOCAL.md`)
