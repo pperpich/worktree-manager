@@ -1,8 +1,8 @@
 /**
  * `wtm sync-env [slot|NN]`: re-copy `env_files` from the main checkout into
  * the given slot, or every non-FREE numbered slot when no argument is
- * given (per spec). Same lock/plan/confirm/execute shape as the other
- * mutating commands.
+ * given (per spec), and re-stamp `slot_files`. Same lock/plan/confirm/
+ * execute shape as the other mutating commands.
  */
 import { gatherProjectSlots, type GatherOptions } from "../core/gather.ts";
 import type { ProjectConfig, WtmConfig } from "../core/config.ts";
@@ -10,6 +10,11 @@ import { WtmError } from "../core/errors.ts";
 import { withLock as realWithLock } from "../core/lock.ts";
 import type { PlanStep } from "../core/plan.ts";
 import { resolveProjectName } from "../core/project.ts";
+import {
+  readSlotFileTemplates as realReadSlotFileTemplates,
+  type SlotFileSrcVars,
+  type SlotFileTemplate,
+} from "../core/slot-files.ts";
 import type { SlotState } from "../core/slot-state.ts";
 import { planSyncEnv } from "../core/sync-env-plan.ts";
 import { parseArgs } from "./args.ts";
@@ -22,6 +27,7 @@ export interface SyncEnvCommandOptions {
   withLock?: <T>(poolDir: string, fn: () => Promise<T>) => Promise<T>;
   confirm?: (question?: string) => Promise<boolean>;
   execute?: (steps: PlanStep[]) => Promise<void>;
+  readSlotFileTemplates?: (project: ProjectConfig, vars: SlotFileSrcVars) => Promise<SlotFileTemplate[]>;
 }
 
 export async function runSyncEnv(
@@ -34,6 +40,7 @@ export async function runSyncEnv(
   const withLock = opts.withLock ?? realWithLock;
   const confirm = opts.confirm ?? realConfirm;
   const execute = opts.execute ?? executePlan;
+  const readTemplates = opts.readSlotFileTemplates ?? realReadSlotFileTemplates;
 
   const args = parseArgs(argv, ["-y", "--yes"]);
   if (args.positional.length > 1) {
@@ -67,7 +74,19 @@ export async function runSyncEnv(
       targets = states.filter((s) => s.slot !== "main" && s.state !== "FREE" && s.dirty !== undefined);
     }
 
-    const plan = planSyncEnv(project, targets);
+    // slot_files srcs can be per-slot template files, so gather each
+    // target's set before planning — a missing resolved src is a plan-time
+    // refusal per spec, and the pure planner can't read files itself.
+    let slotFileTemplates: Map<number, SlotFileTemplate[]> | undefined;
+    if ((project.slotFiles ?? []).length > 0) {
+      slotFileTemplates = new Map();
+      for (const t of targets) {
+        if (t.slot === "main") continue;
+        slotFileTemplates.set(t.slot, await readTemplates(project, { slot: t.slot, port: t.port }));
+      }
+    }
+
+    const plan = planSyncEnv(project, targets, slotFileTemplates);
 
     if (plan.steps.length === 0) {
       console.log("Nothing to sync.");
@@ -81,7 +100,8 @@ export async function runSyncEnv(
     }
 
     await execute(plan.steps);
-    console.log(`env files refreshed for slot(s): ${plan.slots.join(", ")}.`);
+    const what = slotFileTemplates === undefined ? "env files refreshed" : "env files refreshed and slot_files re-stamped";
+    console.log(`${what} for slot(s): ${plan.slots.join(", ")}.`);
     return 0;
   });
 }

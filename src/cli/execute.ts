@@ -65,6 +65,14 @@ export async function executeStep(step: PlanStep): Promise<void> {
       return;
     }
 
+    case "write-file":
+      // slot_files stamping — contents were fully substituted at plan time,
+      // so this is a plain overwrite; the destination's parent dirs may not
+      // exist yet in a fresh worktree (e.g. .vscode/), same as copy-env-file.
+      await mkdir(dirname(step.path), { recursive: true });
+      await Bun.write(step.path, step.contents);
+      return;
+
     case "run-setup": {
       const result = await Bun.$`sh -c ${step.cmd}`.cwd(step.cwd).nothrow();
       if (result.exitCode !== 0) {

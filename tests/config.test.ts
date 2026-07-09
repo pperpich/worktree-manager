@@ -145,6 +145,114 @@ code = 42
   });
 });
 
+describe("slot_files", () => {
+  const base = `
+[projects.myapp]
+repo        = "~/code/myapp"
+pool_dir    = "~/code/worktrees"
+pool_max    = 5
+port_base   = 4000
+main_port   = 3000
+default_ref = "origin/main"
+ticket_re   = "issues?-([0-9]+)"
+env_files   = []
+setup_cmd   = "yarn install"
+`;
+
+  test("a valid slot_files array loads into slotFiles, ~ expanded in src", () => {
+    const text = `${base}
+[[projects.myapp.slot_files]]
+path = ".vscode/settings.json"
+src  = "~/.config/wtm/templates/myapp-vscode-{slot}.json"
+
+[[projects.myapp.slot_files]]
+path = "notes.txt"
+src  = "/tpl/shared.txt"
+`;
+    const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+    expect(config.projects.myapp!.slotFiles).toEqual([
+      { path: ".vscode/settings.json", src: "/home/tester/.config/wtm/templates/myapp-vscode-{slot}.json" },
+      { path: "notes.txt", src: "/tpl/shared.txt" },
+    ]);
+  });
+
+  test("an empty slot_files array is allowed", () => {
+    const text = `${base}
+slot_files = []
+`;
+    const config = parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+    expect(config.projects.myapp!.slotFiles).toEqual([]);
+  });
+
+  test("absent slot_files leaves slotFiles undefined", () => {
+    const config = parseConfig(Bun.TOML.parse(base), { home: FAKE_HOME });
+    expect(config.projects.myapp!.slotFiles).toBeUndefined();
+  });
+
+  test("a non-array slot_files errors loudly, naming the field", () => {
+    const text = `${base}
+slot_files = "nope"
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      expect((err as WtmConfigError).message).toContain("projects.myapp.slot_files");
+    }
+  });
+
+  test("a non-table entry errors loudly, naming the index", () => {
+    const text = `${base}
+slot_files = ["nope"]
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      expect((err as WtmConfigError).message).toContain("projects.myapp.slot_files[0]");
+    }
+  });
+
+  test("missing or empty path/src error loudly, naming the exact field and index", () => {
+    const text = `${base}
+[[projects.myapp.slot_files]]
+path = ".vscode/settings.json"
+src  = "/tpl/ok.json"
+
+[[projects.myapp.slot_files]]
+path = ""
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      const message = (err as WtmConfigError).message;
+      expect(message).toContain("projects.myapp.slot_files[1].path");
+      expect(message).toContain("projects.myapp.slot_files[1].src");
+    }
+  });
+
+  test("a cwd-relative src errors, same shape rule as repo/pool_dir", () => {
+    const text = `${base}
+[[projects.myapp.slot_files]]
+path = "a.txt"
+src  = "templates/a.txt"
+`;
+    try {
+      parseConfig(Bun.TOML.parse(text), { home: FAKE_HOME });
+      throw new Error("expected parseConfig to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmConfigError);
+      const message = (err as WtmConfigError).message;
+      expect(message).toContain("projects.myapp.slot_files[0].src");
+      expect(message).toContain("absolute");
+    }
+  });
+});
+
 describe("parseConfig", () => {
   test("parses a valid config and expands ~ paths", () => {
     const raw = Bun.TOML.parse(validTomlText());
@@ -184,6 +292,7 @@ setup_cmd   = "yarn install"
     const myapp = config.projects.myapp!;
     expect(myapp.openCmd).toBeUndefined();
     expect(myapp.openCmds).toBeUndefined();
+    expect(myapp.slotFiles).toBeUndefined();
     expect(myapp.handoffMsg).toBeUndefined();
     expect(myapp.doctorUrls).toBeUndefined();
     expect(myapp.doctorEnv).toBeUndefined();

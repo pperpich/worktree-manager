@@ -82,11 +82,11 @@ dirs, never live project checkouts.
       missing-everything error, existing open behavior unchanged
 
 ## M9 — slot_files (per-slot stamped files)
-- [ ] `slot_files` array in config schema ({path, src}), validated at load
-- [ ] pure planner step: resolve src ({slot}/{port} in path), substitute
+- [x] `slot_files` array in config schema ({path, src}), validated at load
+- [x] pure planner step: resolve src ({slot}/{port} in path), substitute
       {slot}/{port}/{path}/{ticket} in contents, unresolved placeholders untouched
-- [ ] stamped in `wtm new` (step 7, after env refresh); re-stamped in `wtm sync-env`
-- [ ] missing resolved src = loud plan-time error; numbered slots only, never main
-- [ ] SPEC.md updated (done)
-- [ ] tests: substitution (incl. {ticket} present/absent), per-slot src templates,
+- [x] stamped in `wtm new` (step 7, after env refresh); re-stamped in `wtm sync-env`
+- [x] missing resolved src = loud plan-time error; numbered slots only, never main
+- [x] SPEC.md updated (done)
+- [x] tests: substitution (incl. {ticket} present/absent), per-slot src templates,
       missing src error, new/sync-env integration via planner steps

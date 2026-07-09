@@ -159,6 +159,19 @@ describe("executeStep (fixture git repos)", () => {
     expect(warned).toContain("skipped");
   });
 
+  test("write-file: writes plan-time contents and creates missing parent directories", async () => {
+    const path = join(poolDir, "slot-4", ".vscode", "settings.json");
+    await executeStep({ kind: "write-file", path, contents: '{"title": "slot 4"}', label: "stamp" });
+    expect(await readFile(path, "utf8")).toBe('{"title": "slot 4"}');
+  });
+
+  test("write-file: overwrites an existing destination (slot_files re-stamp on every assignment)", async () => {
+    const path = join(poolDir, "slot-4", ".vscode", "settings.json");
+    await writeFile(path, "STALE");
+    await executeStep({ kind: "write-file", path, contents: "FRESH", label: "stamp" });
+    expect(await readFile(path, "utf8")).toBe("FRESH");
+  });
+
   test("run-setup: runs the shell command in the given cwd", async () => {
     const path = join(poolDir, "slot-5");
     await mkdir(path, { recursive: true });

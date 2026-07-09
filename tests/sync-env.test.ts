@@ -189,4 +189,60 @@ describe("runSyncEnv", () => {
       runSyncEnv(["1", "2"], config(), "/home/tester/code/myapp", { withLock: passthroughLock, gather: async () => mixedStates }),
     ).rejects.toThrow(WtmError);
   });
+
+  test("slot_files configured: reads each target's templates and re-stamps, ticket from state", async () => {
+    const withSlotFiles: WtmConfig = {
+      projects: {
+        myapp: project({
+          name: "myapp",
+          repo: "/home/tester/code/myapp",
+          poolDir: "/home/tester/code/worktrees",
+          slotFiles: [{ path: "a.txt", src: "/tpl/a-{slot}.txt" }],
+        }),
+      },
+    };
+    const seenVars: { slot: number; port: number }[] = [];
+    let executedSteps: PlanStep[] = [];
+    const { out } = await captureOutput(() =>
+      runSyncEnv(["-y"], withSlotFiles, "/home/tester/code/myapp", {
+        withLock: passthroughLock,
+        gather: async () => mixedStates,
+        execute: async (steps) => {
+          executedSteps = steps;
+        },
+        readSlotFileTemplates: async (_p, vars) => {
+          seenVars.push(vars);
+          return [{ path: "a.txt", src: `/tpl/a-${vars.slot}.txt`, contents: "t=#{ticket}" }];
+        },
+      }),
+    );
+    // slot 1 (BUSY, ticket 42) and slot 3 (CLAIMED, ticket 9); never main.
+    expect(seenVars).toEqual([
+      { slot: 1, port: 4001 },
+      { slot: 3, port: 4003 },
+    ]);
+    const stamps = executedSteps.filter((s) => s.kind === "write-file");
+    expect(stamps).toHaveLength(2);
+    expect(stamps[0]!.kind === "write-file" && stamps[0]!.contents).toBe("t=#42");
+    expect(stamps[1]!.kind === "write-file" && stamps[1]!.contents).toBe("t=#9");
+    expect(out).toContain("slot_files re-stamped");
+  });
+
+  test("no slot_files configured: never calls the template reader, message unchanged", async () => {
+    let read = false;
+    const { out } = await captureOutput(() =>
+      runSyncEnv(["-y"], config(), "/home/tester/code/myapp", {
+        withLock: passthroughLock,
+        gather: async () => mixedStates,
+        execute: async () => {},
+        readSlotFileTemplates: async () => {
+          read = true;
+          return [];
+        },
+      }),
+    );
+    expect(read).toBe(false);
+    expect(out).toContain("env files refreshed for slot(s)");
+    expect(out).not.toContain("slot_files");
+  });
 });

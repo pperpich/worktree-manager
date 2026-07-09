@@ -62,7 +62,7 @@ describe("selectFreeSlot / selectMergedSlot", () => {
       slot({ slot: 3, state: "FREE" }),
       slot({ slot: "main", state: "FREE" }),
     ];
-    expect(selectFreeSlot(states)).toBe(states[1]);
+    expect<SlotState | undefined>(selectFreeSlot(states)).toBe(states[1]);
   });
 
   test("selectMergedSlot picks the lowest-numbered MERGED slot", () => {
@@ -71,7 +71,7 @@ describe("selectFreeSlot / selectMergedSlot", () => {
       slot({ slot: 2, state: "MERGED", branch: "dev/issue-2-x", ticket: "2" }),
       slot({ slot: 3, state: "MERGED", branch: "dev/issue-3-x", ticket: "3" }),
     ];
-    expect(selectMergedSlot(states)).toBe(states[1]);
+    expect<SlotState | undefined>(selectMergedSlot(states)).toBe(states[1]);
   });
 });
 
@@ -285,5 +285,38 @@ describe("planNew", () => {
     const states = [slot({ slot: 1, state: "FREE", dirty: false })];
     const plan = planNew(project({ poolMax: 1, envFiles: [] }), states, "42", undefined);
     expect(plan.steps.some((s) => s.kind === "copy-env-file")).toBe(false);
+  });
+
+  test("slot_files: stamp steps land after the env refresh and before setup, with {ticket} substituted", () => {
+    const states = [slot({ slot: 2, state: "FREE", dirty: false })];
+    const proj = project({ slotFiles: [{ path: ".vscode/settings.json", src: "/tpl/vscode-{slot}.json" }] });
+    const templates = [
+      { path: ".vscode/settings.json", src: "/tpl/vscode-2.json", contents: "slot {slot} port {port} at {path} on #{ticket}" },
+    ];
+    const plan = planNew(proj, states, "42", undefined, undefined, templates);
+    expect(plan.steps.map((s) => s.kind)).toEqual([
+      "fetch",
+      "checkout-detach",
+      "write-claim",
+      "copy-env-file",
+      "write-file",
+      "run-setup",
+    ]);
+    const step = plan.steps.find((s) => s.kind === "write-file")!;
+    expect(step.kind === "write-file" && step.path).toBe("/pool/slot-2/.vscode/settings.json");
+    expect(step.kind === "write-file" && step.contents).toBe("slot 2 port 4002 at /pool/slot-2 on #42");
+  });
+
+  test("slot_files: a missing resolved src template refuses at plan time", () => {
+    const states = [slot({ slot: 1, state: "FREE", dirty: false })];
+    const proj = project({ poolMax: 1, slotFiles: [{ path: "a.txt", src: "/tpl/a-{slot}.txt" }] });
+    const templates = [{ path: "a.txt", src: "/tpl/a-1.txt", contents: undefined }];
+    try {
+      planNew(proj, states, "42", undefined, undefined, templates);
+      throw new Error("expected planNew to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(WtmError);
+      expect((err as WtmError).message).toContain("/tpl/a-1.txt");
+    }
   });
 });

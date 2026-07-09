@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { ProjectConfig } from "./config.ts";
 import { WtmError } from "./errors.ts";
 import type { PlanStep } from "./plan.ts";
+import { planSlotFileSteps, type SlotFileTemplate } from "./slot-files.ts";
 import type { SlotState } from "./slot-state.ts";
 
 export interface NewPlan {
@@ -43,14 +44,14 @@ export function findActiveTicket(states: SlotState[], ticket: string): SlotState
 /** The lowest-numbered FREE slot, or undefined. `states` is produced by
  * `gatherProjectSlots` in slot-number order (1..pool_max, then "main"), so
  * the first match here is already the lowest. */
-export function selectFreeSlot(states: SlotState[]): SlotState | undefined {
-  return states.find((s) => s.slot !== "main" && s.state === "FREE");
+export function selectFreeSlot(states: SlotState[]): (SlotState & { slot: number }) | undefined {
+  return states.find((s): s is SlotState & { slot: number } => s.slot !== "main" && s.state === "FREE");
 }
 
 /** The lowest-numbered MERGED slot, or undefined — the reclaim-offer
  * candidate when no FREE slot exists. */
-export function selectMergedSlot(states: SlotState[]): SlotState | undefined {
-  return states.find((s) => s.slot !== "main" && s.state === "MERGED");
+export function selectMergedSlot(states: SlotState[]): (SlotState & { slot: number }) | undefined {
+  return states.find((s): s is SlotState & { slot: number } => s.slot !== "main" && s.state === "MERGED");
 }
 
 /** Unpushed-work facts about the MERGED reclaim candidate, fetched by
@@ -88,6 +89,12 @@ export interface ReclaimInfo {
  * `free` prints, rather than refusing. Refusals point at `wtm free --force`
  * for the deliberate-discard path. If neither a FREE nor a MERGED slot
  * exists, refuses (pool full).
+ *
+ * `slotFileTemplates` is the gathered-facts input for slot_files stamping
+ * (spec step 7) — read by `cli/new.ts` for the pre-identified target slot,
+ * the same shape as `reclaimInfo`, since the pure planner can't read the
+ * template files itself. Only required when the project configures
+ * slot_files; see `planSlotFileSteps`.
  */
 export function planNew(
   project: ProjectConfig,
@@ -95,6 +102,7 @@ export function planNew(
   ticket: string,
   slug: string | undefined,
   reclaimInfo?: ReclaimInfo,
+  slotFileTemplates?: SlotFileTemplate[],
 ): NewPlan {
   const active = findActiveTicket(states, ticket);
   if (active !== undefined) {
@@ -138,7 +146,7 @@ export function planNew(
     reclaim = true;
   }
 
-  const slotNumber = target.slot as number;
+  const slotNumber = target.slot;
   const steps: PlanStep[] = [];
   const warnings: string[] = [];
 
@@ -200,6 +208,16 @@ export function planNew(
       label: `slot-${slotNumber}: refresh ${file} from the main checkout`,
     });
   }
+  // Spec step 7: stamp slot_files after the env refresh, before setup_cmd.
+  // The assigned ticket is known here, so {ticket} always resolves.
+  steps.push(
+    ...planSlotFileSteps(
+      project,
+      { slot: slotNumber, port: target.port, path: target.path },
+      ticket,
+      slotFileTemplates,
+    ),
+  );
   steps.push({
     kind: "run-setup",
     cwd: target.path,

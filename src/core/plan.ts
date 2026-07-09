@@ -23,6 +23,10 @@ export type PlanStep =
   | { kind: "write-claim"; path: string; ticket: string; label: string }
   | { kind: "remove-claim"; path: string; label: string }
   | { kind: "copy-env-file"; fromPath: string; toPath: string; label: string }
+  // slot_files stamping: `contents` is fully substituted at plan time (the
+  // planner is the only layer that knows the slot's ticket/port/path vars —
+  // see `core/slot-files.ts`), so execution is a plain overwrite-write.
+  | { kind: "write-file"; path: string; contents: string; label: string }
   | { kind: "run-setup"; cwd: string; cmd: string; label: string }
   | { kind: "delete-branch"; repoPath: string; branch: string; label: string }
   | { kind: "worktree-remove"; repoPath: string; path: string; force: boolean; label: string }

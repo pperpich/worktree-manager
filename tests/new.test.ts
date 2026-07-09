@@ -237,4 +237,53 @@ describe("runNew", () => {
     });
     expect(seenPoolDirs).toEqual(["/home/tester/code/worktrees"]);
   });
+
+  test("slot_files configured: reads templates for the pre-identified target slot and stamps them", async () => {
+    const withSlotFiles: WtmConfig = {
+      projects: {
+        myapp: project({
+          name: "myapp",
+          repo: "/home/tester/code/myapp",
+          poolDir: "/home/tester/code/worktrees",
+          slotFiles: [{ path: ".vscode/settings.json", src: "/tpl/vscode-{slot}.json" }],
+        }),
+      },
+    };
+    const seenVars: { slot: number; port: number }[] = [];
+    let executedSteps: PlanStep[] = [];
+    await captureOutput(() =>
+      runNew(["42", "-y"], withSlotFiles, "/home/tester/code/myapp", {
+        withLock: passthroughLock,
+        gather: async () => freeStates,
+        execute: async (steps) => {
+          executedSteps = steps;
+        },
+        readSlotFileTemplates: async (_p, vars) => {
+          seenVars.push(vars);
+          return [{ path: ".vscode/settings.json", src: `/tpl/vscode-${vars.slot}.json`, contents: "#{ticket}" }];
+        },
+      }),
+    );
+    // slot-1 is the lowest FREE slot — the same target planNew selects.
+    expect(seenVars).toEqual([{ slot: 1, port: 4001 }]);
+    const stamp = executedSteps.find((s) => s.kind === "write-file");
+    expect(stamp?.kind === "write-file" && stamp.path).toBe("/pool/slot-1/.vscode/settings.json");
+    expect(stamp?.kind === "write-file" && stamp.contents).toBe("#42");
+  });
+
+  test("no slot_files configured: never calls the template reader", async () => {
+    let read = false;
+    await captureOutput(() =>
+      runNew(["42", "-y"], config(), "/home/tester/code/myapp", {
+        withLock: passthroughLock,
+        gather: async () => freeStates,
+        execute: async () => {},
+        readSlotFileTemplates: async () => {
+          read = true;
+          return [];
+        },
+      }),
+    );
+    expect(read).toBe(false);
+  });
 });

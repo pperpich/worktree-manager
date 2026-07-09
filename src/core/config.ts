@@ -28,6 +28,17 @@ export interface DoctorEnvConfig {
   var: string;
 }
 
+/** One `[[projects.<name>.slot_files]]` entry: a file stamped into each
+ * slot by `wtm new` / `wtm sync-env` (see `core/slot-files.ts`). */
+export interface SlotFileConfig {
+  /** Destination, relative to the slot root. Must be gitignored in the
+   * repo — a tracked destination would make every slot read DIRTY. */
+  path: string;
+  /** Template file path, `~` expanded; {slot}/{port} are substituted in
+   * this path too, so per-slot content is one template file per slot. */
+  src: string;
+}
+
 export interface ProjectConfig {
   /** Key under [projects.<name>] — not stored in the TOML value itself. */
   name: string;
@@ -55,6 +66,9 @@ export interface ProjectConfig {
    * `open_cmd`'s {path}/{port}/{slot} substitution. Independent of and
    * alongside `open_cmd` — either, both, or neither may be configured. */
   openCmds?: Record<string, string>;
+  /** Optional; files stamped into each slot by `wtm new` (step 7) and
+   * re-stamped by `wtm sync-env`. Numbered slots only, never main. */
+  slotFiles?: SlotFileConfig[];
   /** Optional message printed by `wtm new` after handoff. */
   handoffMsg?: string;
   /** Optional; URLs `wtm doctor` checks for reachability. Omitted => that
@@ -253,6 +267,45 @@ function parseOpenCmds(
   return openCmds;
 }
 
+/** `slot_files` is optional (absent => nothing extra is stamped into
+ * slots), but when present it must be an array of { path, src } tables.
+ * Every entry is validated — one bad entry doesn't silently drop the rest,
+ * same policy as open_cmds. `src` gets the same absolute-or-`~` shape check
+ * as repo/pool_dir (it's read at plan time, so it must not depend on cwd)
+ * and is `~`-expanded here; {slot}/{port} placeholders survive expansion
+ * untouched and are resolved per slot at plan time. */
+function parseSlotFiles(
+  obj: Record<string, unknown>,
+  prefix: string,
+  home: string,
+  issues: string[],
+): SlotFileConfig[] | undefined {
+  const v = obj.slot_files;
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) {
+    issues.push(`${prefix}.slot_files must be an array of { path, src } tables (got ${describe(v)})`);
+    return undefined;
+  }
+  const entries: SlotFileConfig[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const entryPrefix = `${prefix}.slot_files[${i}]`;
+    const entry = v[i];
+    if (!isPlainObject(entry)) {
+      issues.push(`${entryPrefix} must be a table with 'path' and 'src' string keys (got ${describe(entry)})`);
+      continue;
+    }
+    const path = reqString(entry, "path", entryPrefix, issues);
+    const src = reqString(entry, "src", entryPrefix, issues);
+    if (src !== undefined && !isConfigPathShape(src)) {
+      issues.push(`${entryPrefix}.src must be an absolute path or start with '~' (got ${JSON.stringify(src)})`);
+      continue;
+    }
+    if (path === undefined || src === undefined) continue;
+    entries.push({ path, src: expandPath(src, home) });
+  }
+  return entries;
+}
+
 function parseProject(
   name: string,
   raw: unknown,
@@ -280,6 +333,7 @@ function parseProject(
   const doctorEnv = parseDoctorEnv(raw, prefix, issues);
   const openCmd = optString(raw, "open_cmd", prefix, issues);
   const openCmds = parseOpenCmds(raw, prefix, issues);
+  const slotFiles = parseSlotFiles(raw, prefix, home, issues);
   const handoffMsg = optString(raw, "handoff_msg", prefix, issues);
 
   for (const [key, value] of [["repo", repoRaw], ["pool_dir", poolDirRaw]] as const) {
@@ -321,6 +375,7 @@ function parseProject(
     setupCmd: setupCmd!,
     openCmd,
     openCmds,
+    slotFiles,
     handoffMsg,
     doctorUrls,
     doctorEnv,

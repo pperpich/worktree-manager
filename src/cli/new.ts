@@ -13,6 +13,11 @@ import { withLock as realWithLock } from "../core/lock.ts";
 import { planNew, selectFreeSlot, selectMergedSlot, type NewPlan, type ReclaimInfo } from "../core/new-plan.ts";
 import type { PlanStep } from "../core/plan.ts";
 import { resolveProjectName } from "../core/project.ts";
+import {
+  readSlotFileTemplates as realReadSlotFileTemplates,
+  type SlotFileSrcVars,
+  type SlotFileTemplate,
+} from "../core/slot-files.ts";
 import type { SlotState } from "../core/slot-state.ts";
 import { parseArgs } from "./args.ts";
 import { executePlan } from "./execute.ts";
@@ -25,6 +30,7 @@ export interface NewCommandOptions {
   confirm?: (question?: string) => Promise<boolean>;
   execute?: (steps: PlanStep[]) => Promise<void>;
   unpushedCommitCount?: (worktreePath: string) => Promise<number | undefined>;
+  readSlotFileTemplates?: (project: ProjectConfig, vars: SlotFileSrcVars) => Promise<SlotFileTemplate[]>;
 }
 
 function printHandoff(h: NewPlan["handoff"]): void {
@@ -43,6 +49,7 @@ export async function runNew(argv: string[], config: WtmConfig, cwd: string, opt
   const confirm = opts.confirm ?? realConfirm;
   const execute = opts.execute ?? executePlan;
   const unpushedCount = opts.unpushedCommitCount ?? unpushedCommitCount;
+  const readTemplates = opts.readSlotFileTemplates ?? realReadSlotFileTemplates;
 
   const args = parseArgs(argv, ["-y", "--yes"]);
   const [ticket, slug] = args.positional;
@@ -68,15 +75,24 @@ export async function runNew(argv: string[], config: WtmConfig, cwd: string, opt
     // before it plans a `git branch -D` — pre-identify the candidate with
     // the same selectors `planNew` uses, and fetch the fact it can't fetch
     // itself (pure planners never shell out).
+    const freeCandidate = selectFreeSlot(states);
+    const mergedCandidate = freeCandidate === undefined ? selectMergedSlot(states) : undefined;
     let reclaimInfo: ReclaimInfo | undefined;
-    if (selectFreeSlot(states) === undefined) {
-      const mergedCandidate = selectMergedSlot(states);
-      if (mergedCandidate !== undefined) {
-        reclaimInfo = { unpushedCount: await unpushedCount(mergedCandidate.path) };
-      }
+    if (mergedCandidate !== undefined) {
+      reclaimInfo = { unpushedCount: await unpushedCount(mergedCandidate.path) };
     }
 
-    const plan = planNew(project, states, ticket, slug, reclaimInfo);
+    // slot_files templates are another fact the pure planner can't read
+    // itself, and their src paths can be per-slot — so gather them for the
+    // same pre-identified target the reclaim guard uses. When neither
+    // candidate exists, planNew refuses (pool full) before needing them.
+    const candidate = freeCandidate ?? mergedCandidate;
+    let slotFileTemplates: SlotFileTemplate[] | undefined;
+    if (candidate !== undefined && (project.slotFiles ?? []).length > 0) {
+      slotFileTemplates = await readTemplates(project, { slot: candidate.slot, port: candidate.port });
+    }
+
+    const plan = planNew(project, states, ticket, slug, reclaimInfo, slotFileTemplates);
 
     printPlan(`wtm new #${ticket} -> slot-${plan.slot}`, plan.steps, plan.warnings);
     if (!skipConfirm && !(await confirm())) {

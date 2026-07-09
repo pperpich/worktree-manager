@@ -71,6 +71,10 @@ Pulling a newer version of this repo is the whole upgrade.
    [projects.myapp.open_cmds]                 # optional; named actions for `wtm open <slot|NN> <name>`
    code    = "code {path}"
    browser = 'open -na "Google Chrome" --args --profile-directory="wtm-slot-{slot}" http://localhost:{port}'
+
+   [[projects.myapp.slot_files]]              # optional; files stamped into each slot by `wtm new` / `wtm sync-env`
+   path = ".vscode/settings.json"             # destination, relative to the slot root (must be gitignored)
+   src  = "~/.config/wtm/templates/myapp-vscode-{slot}.json"  # template; {slot}/{port} substituted in this path too
    ```
 
 3. **Allowlist the pool's ports once.** If your backend restricts origins
