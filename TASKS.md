@@ -28,15 +28,15 @@ dirs, never live project checkouts.
 - [x] tests: valid config, overlapping ranges, missing/bad fields
 
 ## M3 — Read-only core (state derivation)
-- [ ] input gathering: `git worktree list`, per-slot status/branch/ahead-behind,
+- [x] input gathering: `git worktree list`, per-slot status/branch/ahead-behind,
       `.wtm-claim` files
-- [ ] parallel `gh pr view` lookups with offline degradation (unknown = not-merged)
-- [ ] `SlotState[]` derivation: FREE / CLAIMED / BUSY / DIRTY-FREE / MERGED
-- [ ] `wtm ls` (+ `--fetch`), including the main-checkout row
-- [ ] `wtm ls --all` (grouped by project, header shows repo + pool_dir paths);
+- [x] parallel `gh pr view` lookups with offline degradation (unknown = not-merged)
+- [x] `SlotState[]` derivation: FREE / CLAIMED / BUSY / DIRTY-FREE / MERGED
+- [x] `wtm ls` (+ `--fetch`), including the main-checkout row
+- [x] `wtm ls --all` (grouped by project, header shows repo + pool_dir paths);
       no-inference cwd falls back to `--all`
-- [ ] `wtm path <slot|NN>`
-- [ ] tests: one case per state-table row, driven by fixture inputs (no live git)
+- [x] `wtm path <slot|NN>`
+- [x] tests: one case per state-table row, driven by fixture inputs (no live git)
 
 ## M4 — Mutating commands
 - [ ] exclusive lockfile in `pool_dir` around all mutating commands

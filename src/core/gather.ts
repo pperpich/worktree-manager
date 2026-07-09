@@ -1,0 +1,195 @@
+/**
+ * The impure counterpart to `slot-state.ts` (mirrors how `config.ts` splits
+ * pure `parseConfig` from impure `loadConfig`): every git/`gh` subprocess
+ * call and filesystem read/write for slot-state gathering lives here. Every
+ * function returns plain data — `gatherProjectSlots` is the only place that
+ * calls the pure `deriveSlotState` and performs the spec's one sanctioned
+ * write (deleting a stale `.wtm-claim` once its branch is observed).
+ */
+import { join, resolve } from "node:path";
+import type { ProjectConfig } from "./config.ts";
+import { WtmError } from "./errors.ts";
+import {
+  deriveSlotState,
+  type AheadBehind,
+  type ClaimFile,
+  type PrLookup,
+  type SlotGatherInput,
+  type SlotState,
+  type WorktreeFacts,
+} from "./slot-state.ts";
+import { parseWorktreePorcelain, type WorktreeEntry } from "./worktree.ts";
+
+const CLAIM_FILE_NAME = ".wtm-claim";
+
+/** Slot `n`'s worktree dir, e.g. `pool_dir/slot-3`. */
+export function slotPath(project: ProjectConfig, n: number): string {
+  return join(project.poolDir, `slot-${n}`);
+}
+
+/** `git worktree list --porcelain` in the main checkout, parsed into plain
+ * entries. Throws `WtmError` if git itself fails (e.g. `project.repo` isn't
+ * a git checkout at all) — that's a real config/environment problem, not a
+ * "slot doesn't exist yet" case. */
+export async function listWorktrees(repoPath: string): Promise<WorktreeEntry[]> {
+  const result = await Bun.$`git -C ${repoPath} worktree list --porcelain`.quiet().nothrow();
+  if (result.exitCode !== 0) {
+    throw new WtmError(
+      `'git worktree list' failed in ${repoPath}: ${result.stderr.toString().trim() || `exit code ${result.exitCode}`}`,
+    );
+  }
+  return parseWorktreePorcelain(result.stdout.toString());
+}
+
+/** Whether `worktreePath` has uncommitted changes (tracked or untracked). */
+export async function isDirty(worktreePath: string): Promise<boolean> {
+  const result = await Bun.$`git -C ${worktreePath} status --porcelain`.quiet().nothrow();
+  return result.stdout.toString().trim().length > 0;
+}
+
+/** Ahead/behind of HEAD vs `defaultRef`. Returns undefined if it can't be
+ * computed (e.g. `defaultRef` hasn't been fetched locally yet) rather than
+ * throwing — `ls` never fetches, so a stale/missing ref is expected, not an
+ * error. */
+export async function computeAheadBehind(
+  worktreePath: string,
+  defaultRef: string,
+): Promise<AheadBehind | undefined> {
+  const result = await Bun.$`git -C ${worktreePath} rev-list --left-right --count ${defaultRef}...HEAD`
+    .quiet()
+    .nothrow();
+  if (result.exitCode !== 0) return undefined;
+  const parts = result.stdout.toString().trim().split(/\s+/);
+  const behind = Number(parts[0]);
+  const ahead = Number(parts[1]);
+  if (!Number.isFinite(behind) || !Number.isFinite(ahead)) return undefined;
+  return { ahead, behind };
+}
+
+/** `git fetch` in the main checkout, for `wtm ls --fetch`. Throws
+ * `WtmError` on failure (e.g. offline) — the caller decides whether that
+ * should abort `ls` or degrade. */
+export async function fetchMain(repoPath: string): Promise<void> {
+  const result = await Bun.$`git -C ${repoPath} fetch`.quiet().nothrow();
+  if (result.exitCode !== 0) {
+    throw new WtmError(`git fetch failed in ${repoPath}: ${result.stderr.toString().trim() || "unknown error"}`);
+  }
+}
+
+/** Read + parse `.wtm-claim` in `dirPath`. Returns undefined when absent
+ * *or* malformed — a corrupt claim file degrades to "no claim" rather than
+ * crashing `ls`. */
+export async function readClaimFile(dirPath: string): Promise<ClaimFile | undefined> {
+  const file = Bun.file(join(dirPath, CLAIM_FILE_NAME));
+  if (!(await file.exists())) return undefined;
+  try {
+    const data = (await file.json()) as Partial<ClaimFile>;
+    if (typeof data.ticket !== "string" || typeof data.claimedAt !== "string") return undefined;
+    return { ticket: data.ticket, claimedAt: data.claimedAt };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Delete `.wtm-claim` in `dirPath`, ignoring "already gone". */
+export async function deleteClaimFile(dirPath: string): Promise<void> {
+  try {
+    await Bun.file(join(dirPath, CLAIM_FILE_NAME)).delete();
+  } catch {
+    // Already gone, or dir vanished underneath us — nothing to clean up.
+  }
+}
+
+/** `gh pr view <branch> --json number,state` run from inside the worktree
+ * (so `gh` infers the remote). Never throws: no `gh` binary, no network, and
+ * "no PR for this branch" all degrade to `{ kind: "unknown" }` per the
+ * spec's offline semantics — unknown PR state is always treated as
+ * not-merged. */
+export async function lookupPr(worktreePath: string, branch: string): Promise<PrLookup> {
+  try {
+    const result = await Bun.$`gh pr view ${branch} --json number,state`.cwd(worktreePath).quiet().nothrow();
+    if (result.exitCode !== 0) return { kind: "unknown" };
+    const data = JSON.parse(result.stdout.toString()) as { number?: unknown; state?: unknown };
+    if (
+      typeof data.number !== "number" ||
+      (data.state !== "OPEN" && data.state !== "CLOSED" && data.state !== "MERGED")
+    ) {
+      return { kind: "unknown" };
+    }
+    return { kind: "known", number: data.number, state: data.state };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+export interface GatherOptions {
+  /** Injectable for tests so they never shell out to the real `gh`. */
+  lookupPr?: (worktreePath: string, branch: string) => Promise<PrLookup>;
+}
+
+interface GatherTarget {
+  slot: number | "main";
+  port: number;
+  path: string;
+}
+
+/**
+ * Gather every slot's `SlotState` (1..pool_max, plus the main checkout) for
+ * one project: `git worktree list` once, then per-worktree git facts and
+ * claim files in parallel, then `gh pr view` lookups in parallel for every
+ * checked-out branch. Performs the spec's one sanctioned write — deleting a
+ * `.wtm-claim` the first time its branch is observed checked out — after
+ * deriving states, so callers always see already-cleaned-up state.
+ */
+export async function gatherProjectSlots(project: ProjectConfig, opts: GatherOptions = {}): Promise<SlotState[]> {
+  const lookup = opts.lookupPr ?? lookupPr;
+
+  const worktrees = await listWorktrees(project.repo);
+  const byPath = new Map(worktrees.map((w) => [resolve(w.path), w] as const));
+
+  if (!byPath.has(resolve(project.repo))) {
+    throw new WtmError(`main checkout not reported by 'git worktree list' at ${project.repo}`);
+  }
+
+  const targets: GatherTarget[] = [];
+  for (let n = 1; n <= project.poolMax; n++) {
+    targets.push({ slot: n, port: project.portBase + n, path: slotPath(project, n) });
+  }
+  targets.push({ slot: "main", port: project.mainPort, path: project.repo });
+
+  const factsList = await Promise.all(
+    targets.map(async (target) => {
+      const entry = byPath.get(resolve(target.path));
+      if (entry === undefined) {
+        const git: WorktreeFacts = { exists: false };
+        return { target, git, claim: undefined as ClaimFile | undefined };
+      }
+      const [dirty, aheadBehind, claim] = await Promise.all([
+        isDirty(entry.path),
+        computeAheadBehind(entry.path, project.defaultRef),
+        readClaimFile(entry.path),
+      ]);
+      const git: WorktreeFacts = { exists: true, branch: entry.branch, dirty, aheadBehind };
+      return { target, git, claim };
+    }),
+  );
+
+  const prList = await Promise.all(
+    factsList.map((f) => (f.git.exists && f.git.branch !== undefined ? lookup(f.target.path, f.git.branch) : undefined)),
+  );
+
+  const inputs: SlotGatherInput[] = factsList.map((f, i) => ({
+    slot: f.target.slot,
+    port: f.target.port,
+    path: f.target.path,
+    git: f.git,
+    claim: f.claim,
+    pr: prList[i],
+  }));
+
+  const states = inputs.map((input) => deriveSlotState(input, project.ticketRe));
+
+  await Promise.all(states.filter((s) => s.clearClaim).map((s) => deleteClaimFile(s.path)));
+
+  return states;
+}
