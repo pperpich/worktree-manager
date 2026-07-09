@@ -142,11 +142,17 @@ detached-HEAD-aware).
 One table, derived live:
 
 ```
-SLOT  PORT  STATE   TICKET  BRANCH                          PR          DIRTY  Δmain
-1     4001  BUSY    #333    dev/alice/issue-333-polish      #141 OPEN   no     0↑ 2↓
-2     4002  MERGED  #334    dev/alice/issue-334-cleanup     #142 MERGED no     —
-main  3000  BUSY    #213    dev/alice/issue-213-routing     —           no     1↑ 0↓
+SLOT  PORT  STATE   TICKET  BRANCH                          PR          DIRTY  Δmain  PATH
+1     4001  BUSY    #333    dev/alice/issue-333-polish      #141 OPEN   no     0↑ 2↓  ~/code/worktrees/myapp-1
+2     4002  MERGED  #334    dev/alice/issue-334-cleanup     #142 MERGED no     —      ~/code/worktrees/myapp-2
+main  3000  BUSY    #213    dev/alice/issue-213-routing     —           no     1↑ 0↓  ~/code/myapp
 ```
+
+`PATH` is the row's worktree directory, with `$HOME` abbreviated to `~`
+(shells expand `~` on paste, so `code <PATH>` / `cd <PATH>` work as-is; a
+path outside `$HOME` renders unabbreviated). It's the last column so the one
+variable-width, always-present field can't disturb alignment of the data
+columns before it.
 
 Include the main checkout as a read-only row (it's a seat too; its port is
 `main_port` from config). `gh` calls run in parallel; degrade gracefully (PR
@@ -155,24 +161,26 @@ fetch; `wtm ls --fetch` fetches first when accuracy matters.
 
 Scope: `ls` shows the inferred (or `-p`) project only. `wtm ls --all` lists
 every configured project, **grouped by project** with a header line per group
-showing the project name, repo path, and `pool_dir` — paths are per-project
-facts (slot paths differ only by slot number), so they live in the header
-once, not in a column on every row. When cwd is inside no configured project,
-`ls` falls back to the `--all` view instead of erroring on inference. For
-copy-pasteable slot paths, `wtm path` (with `-p` to disambiguate ticket
-numbers across projects) remains the tool.
+showing the project name, repo path, and `pool_dir`. Each row still carries
+its own `PATH` — slightly redundant with the header, but the point of the
+column is eyeball-to-clipboard convenience, and making it disappear in one
+view breaks the habit. When cwd is inside no configured project, `ls` falls
+back to the `--all` view instead of erroring on inference. For scripting
+(`cd "$(wtm path 333)"`), `wtm path` (with `-p` to disambiguate ticket
+numbers across projects) remains the tool — it prints the absolute path,
+never tilde-abbreviated.
 
 ```
 myapp     ~/code/myapp          pool: ~/code/worktrees
-SLOT  PORT  STATE    TICKET  BRANCH                          PR          DIRTY  Δmain
-1     4001  BUSY     #333    dev/alice/issue-333-polish      #141 OPEN   no     0↑ 2↓
-2     4002  MERGED   #334    dev/alice/issue-334-cleanup     #142 MERGED no     —
-main  3000  BUSY     #213    dev/alice/issue-213-routing     —           no     1↑ 0↓
+SLOT  PORT  STATE    TICKET  BRANCH                          PR          DIRTY  Δmain  PATH
+1     4001  BUSY     #333    dev/alice/issue-333-polish      #141 OPEN   no     0↑ 2↓  ~/code/worktrees/myapp-1
+2     4002  MERGED   #334    dev/alice/issue-334-cleanup     #142 MERGED no     —      ~/code/worktrees/myapp-2
+main  3000  BUSY     #213    dev/alice/issue-213-routing     —           no     1↑ 0↓  ~/code/myapp
 
 otherapp  ~/work/otherapp      pool: ~/work/otherapp-trees
-SLOT  PORT  STATE    TICKET  BRANCH                          PR          DIRTY  Δmain
-1     4101  CLAIMED  #17     —                               —           no     —
-2     4102  FREE     —       —                               —           —      —
+SLOT  PORT  STATE    TICKET  BRANCH                          PR          DIRTY  Δmain  PATH
+1     4101  CLAIMED  #17     —                               —           no     —      ~/work/otherapp-trees/otherapp-1
+2     4102  FREE     —       —                               —           —      —      ~/work/otherapp-trees/otherapp-2
 ```
 
 ### `wtm free <slot|NN>`

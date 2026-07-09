@@ -34,10 +34,12 @@ function config(): WtmConfig {
   };
 }
 
+const HOME = "/home/tester";
+
 function fakeStates(projectName: string): SlotState[] {
   return [
-    { slot: 1, port: 4001, path: `/pool/${projectName}/slot-1`, state: "BUSY", ticket: "333", branch: "dev/issue-333-x", pr: { kind: "known", number: 141, state: "OPEN" }, dirty: false, aheadBehind: { ahead: 0, behind: 2 }, clearClaim: false },
-    { slot: 2, port: 4002, path: `/pool/${projectName}/slot-2`, state: "FREE", clearClaim: false },
+    { slot: 1, port: 4001, path: `${HOME}/pool/${projectName}/slot-1`, state: "BUSY", ticket: "333", branch: "dev/issue-333-x", pr: { kind: "known", number: 141, state: "OPEN" }, dirty: false, aheadBehind: { ahead: 0, behind: 2 }, clearClaim: false },
+    { slot: 2, port: 4002, path: `${HOME}/pool/${projectName}/slot-2`, state: "FREE", clearClaim: false },
     { slot: "main", port: 3000, path: `/repo/${projectName}`, state: "FREE", clearClaim: false },
   ];
 }
@@ -86,13 +88,18 @@ describe("runLs", () => {
       return fakeStates(p.name);
     };
     const { code, out } = await captureOutput(() =>
-      runLs([], config(), "/home/tester/code/myapp", { gather }),
+      runLs([], config(), "/home/tester/code/myapp", { gather, home: HOME }),
     );
     expect(code).toBe(0);
     expect(calls).toEqual(["myapp"]);
     expect(out).toContain("SLOT");
     expect(out).toContain("BUSY");
     expect(out).not.toContain("pool:");
+    // PATH column: the injected `home` tildifies matching paths...
+    expect(out).toContain("PATH");
+    expect(out).toContain("~/pool/myapp/slot-1");
+    // ...and leaves paths outside home (the main checkout here) unabbreviated.
+    expect(out).toContain("/repo/myapp");
   });
 
   test("-p overrides inference", async () => {
@@ -101,13 +108,13 @@ describe("runLs", () => {
       calls.push(p.name);
       return fakeStates(p.name);
     };
-    await runLs(["-p", "otherapp"], config(), "/home/tester/code/myapp", { gather });
+    await runLs(["-p", "otherapp"], config(), "/home/tester/code/myapp", { gather, home: HOME });
     expect(calls).toEqual(["otherapp"]);
   });
 
   test("--all lists every project, grouped, with a header per group", async () => {
     const gather = async (p: ProjectConfig) => fakeStates(p.name);
-    const { out } = await captureOutput(() => runLs(["--all"], config(), "/home/tester/code/myapp", { gather }));
+    const { out } = await captureOutput(() => runLs(["--all"], config(), "/home/tester/code/myapp", { gather, home: HOME }));
     expect(out).toContain("myapp");
     expect(out).toContain("/home/tester/code/myapp");
     expect(out).toContain("pool: /home/tester/code/worktrees");
@@ -121,7 +128,7 @@ describe("runLs", () => {
       calls.push(p.name);
       return fakeStates(p.name);
     };
-    const { code, out } = await captureOutput(() => runLs([], config(), "/somewhere/unrelated", { gather }));
+    const { code, out } = await captureOutput(() => runLs([], config(), "/somewhere/unrelated", { gather, home: HOME }));
     expect(code).toBe(0);
     expect(calls.sort()).toEqual(["myapp", "otherapp"]);
     expect(out).toContain("pool:");
@@ -129,13 +136,13 @@ describe("runLs", () => {
 
   test("an explicit but unknown -p still throws rather than falling back to --all", async () => {
     const gather = async (p: ProjectConfig) => fakeStates(p.name);
-    await expect(runLs(["-p", "nope"], config(), "/somewhere/unrelated", { gather })).rejects.toThrow(WtmError);
+    await expect(runLs(["-p", "nope"], config(), "/somewhere/unrelated", { gather, home: HOME })).rejects.toThrow(WtmError);
   });
 
   test("combining -p with --all is rejected", async () => {
     const gather = async (p: ProjectConfig) => fakeStates(p.name);
     await expect(
-      runLs(["-p", "myapp", "--all"], config(), "/home/tester/code/myapp", { gather }),
+      runLs(["-p", "myapp", "--all"], config(), "/home/tester/code/myapp", { gather, home: HOME }),
     ).rejects.toThrow(WtmError);
   });
 
@@ -145,7 +152,7 @@ describe("runLs", () => {
     const fetchMain = async (repoPath: string) => {
       fetched.push(repoPath);
     };
-    await runLs(["--fetch"], config(), "/home/tester/code/myapp", { gather, fetchMain });
+    await runLs(["--fetch"], config(), "/home/tester/code/myapp", { gather, fetchMain, home: HOME });
     expect(fetched).toEqual(["/home/tester/code/myapp"]);
   });
 
@@ -155,13 +162,13 @@ describe("runLs", () => {
     const fetchMain = async () => {
       called = true;
     };
-    await runLs([], config(), "/home/tester/code/myapp", { gather, fetchMain });
+    await runLs([], config(), "/home/tester/code/myapp", { gather, fetchMain, home: HOME });
     expect(called).toBe(false);
   });
 
   test("rejects stray positional arguments", async () => {
     const gather = async (p: ProjectConfig) => fakeStates(p.name);
-    await expect(runLs(["bogus"], config(), "/home/tester/code/myapp", { gather })).rejects.toThrow(WtmError);
+    await expect(runLs(["bogus"], config(), "/home/tester/code/myapp", { gather, home: HOME })).rejects.toThrow(WtmError);
   });
 
   test("--fetch: a fetchMain failure degrades to stale data instead of aborting ls", async () => {
@@ -170,7 +177,7 @@ describe("runLs", () => {
       throw new Error("network unreachable");
     };
     const { code, out, err } = await captureOutputAndErrors(() =>
-      runLs(["--fetch"], config(), "/home/tester/code/myapp", { gather, fetchMain }),
+      runLs(["--fetch"], config(), "/home/tester/code/myapp", { gather, fetchMain, home: HOME }),
     );
     expect(code).toBe(0);
     expect(out).toContain("SLOT");
@@ -186,7 +193,7 @@ describe("runLs", () => {
       return fakeStates(p.name);
     };
     const { code, out, err } = await captureOutputAndErrors(() =>
-      runLs(["--all"], config(), "/home/tester/code/myapp", { gather }),
+      runLs(["--all"], config(), "/home/tester/code/myapp", { gather, home: HOME }),
     );
     expect(code).toBe(1);
     // The broken project still gets its header line...

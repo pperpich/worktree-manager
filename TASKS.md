@@ -62,3 +62,12 @@ dirs, never live project checkouts.
       `LOCAL.md` — retirement is a user decision, not blocking this item)
 - [ ] (personal specifics for the first migration live in the untracked
       `LOCAL.md`)
+
+## M7 — PATH column in `wtm ls`
+- [x] `tildify(path, home)` pure helper in `cli/table.ts` (`$HOME` prefix →
+      `~`; non-prefix paths unchanged; exact-`$HOME` path → `~`)
+- [x] `PATH` as the last column in `renderTable`/`renderGroup`, threaded from
+      `cli/ls.ts` via `os.homedir()` so the renderer stays pure/testable
+- [x] SPEC.md + README examples updated (SPEC already done)
+- [x] tests: tildify edge cases; table includes PATH; `wtm path` output
+      unchanged (absolute, no tilde)

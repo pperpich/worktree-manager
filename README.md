@@ -91,7 +91,7 @@ Daily loop, from anywhere inside the project (or with `-p <project>`):
 wtm new 333            # assign ticket #333 → lowest FREE slot:
                        #   fetch, detach at default_ref, claim, refresh env
                        #   files, run setup_cmd, print the handoff block
-wtm ls                 # SLOT/PORT/STATE/TICKET/BRANCH/PR/DIRTY/Δmain table
+wtm ls                 # SLOT/PORT/STATE/TICKET/BRANCH/PR/DIRTY/Δmain/PATH table
 cd "$(wtm path 333)"   # jump to the slot (by ticket or slot number)
 wtm open 333           # or run your open_cmd against it
 

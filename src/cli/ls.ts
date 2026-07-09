@@ -4,6 +4,7 @@
  * gathering and rendering logic live in `core/gather.ts` and `cli/table.ts`
  * respectively so they're independently testable.
  */
+import { homedir } from "node:os";
 import { gatherProjectSlots, fetchMain as gitFetchMain, type GatherOptions } from "../core/gather.ts";
 import type { ProjectConfig, WtmConfig } from "../core/config.ts";
 import { WtmError } from "../core/errors.ts";
@@ -21,11 +22,15 @@ export interface LsOptions {
   /** Injectable for tests, so `ls` tests never shell out to real git/gh. */
   gather?: (project: ProjectConfig, opts?: GatherOptions) => Promise<SlotState[]>;
   fetchMain?: (repoPath: string) => Promise<void>;
+  /** Injectable for tests, so PATH-column tests don't depend on the real
+   * `$HOME`. Defaults to `os.homedir()`. */
+  home?: string;
 }
 
 export async function runLs(argv: string[], config: WtmConfig, cwd: string, opts: LsOptions = {}): Promise<number> {
   const gather = opts.gather ?? gatherProjectSlots;
   const fetchMain = opts.fetchMain ?? gitFetchMain;
+  const home = opts.home ?? homedir();
 
   const args = parseArgs(argv, ["--all", "--fetch"]);
   if (args.positional.length > 0) {
@@ -81,7 +86,7 @@ export async function runLs(argv: string[], config: WtmConfig, cwd: string, opts
       // show there.
       try {
         const states = await gather(project);
-        sections.push(renderGroup(name, project.repo, project.poolDir, states));
+        sections.push(renderGroup(name, project.repo, project.poolDir, states, home));
       } catch (err) {
         hadFailure = true;
         sections.push(renderGroupHeader(name, project.repo, project.poolDir));
@@ -89,7 +94,7 @@ export async function runLs(argv: string[], config: WtmConfig, cwd: string, opts
       }
     } else {
       const states = await gather(project);
-      sections.push(renderTable(states));
+      sections.push(renderTable(states, home));
     }
   }
 

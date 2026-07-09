@@ -5,7 +5,7 @@
  */
 import type { SlotState } from "../core/slot-state.ts";
 
-const HEADERS = ["SLOT", "PORT", "STATE", "TICKET", "BRANCH", "PR", "DIRTY", "Δmain"];
+const HEADERS = ["SLOT", "PORT", "STATE", "TICKET", "BRANCH", "PR", "DIRTY", "Δmain", "PATH"];
 
 function formatTicket(s: SlotState): string {
   return s.ticket !== undefined ? `#${s.ticket}` : "—";
@@ -33,7 +33,22 @@ function formatDelta(s: SlotState): string {
   return `${s.aheadBehind.ahead}↑ ${s.aheadBehind.behind}↓`;
 }
 
-function rowCells(s: SlotState): string[] {
+/** Abbreviate `$HOME` to `~` for paste-ability: shells expand `~` on paste,
+ * so a copied PATH cell still works as `cd <PATH>` / `code <PATH>`, and the
+ * column stays narrow instead of repeating the full home prefix on every
+ * row. Only abbreviates on a path-boundary match — `/Users/alice2/x` must
+ * not be treated as inside `/Users/alice` — and never abbreviates against a
+ * degenerate `home` (`""` or `"/"`, after trimming a trailing slash) since
+ * that would turn every absolute path into a `~`-prefixed one. */
+export function tildify(path: string, home: string): string {
+  const trimmedHome = home.endsWith("/") ? home.slice(0, -1) : home;
+  if (trimmedHome === "" || trimmedHome === "/") return path;
+  if (path === trimmedHome) return "~";
+  if (path.startsWith(`${trimmedHome}/`)) return `~${path.slice(trimmedHome.length)}`;
+  return path;
+}
+
+function rowCells(s: SlotState, home: string): string[] {
   return [
     String(s.slot),
     String(s.port),
@@ -43,13 +58,16 @@ function rowCells(s: SlotState): string[] {
     formatPr(s),
     formatDirty(s),
     formatDelta(s),
+    tildify(s.path, home),
   ];
 }
 
 /** Render one project's slots as an aligned, header-first table (no group
- * header — that's the caller's job for `--all`). */
-export function renderTable(states: SlotState[]): string {
-  const rows = states.map(rowCells);
+ * header — that's the caller's job for `--all`). `home` is threaded in from
+ * the caller (`os.homedir()`) rather than read here, so this stays pure and
+ * testable without touching the environment. */
+export function renderTable(states: SlotState[], home: string): string {
+  const rows = states.map((s) => rowCells(s, home));
   const widths = HEADERS.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
   const formatRow = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i]!)).join("  ").trimEnd();
   return [formatRow(HEADERS), ...rows.map(formatRow)].join("\n");
@@ -65,6 +83,6 @@ export function renderGroupHeader(name: string, repo: string, poolDir: string): 
 /** Render the `--all` view: one header line (project name, repo path,
  * pool_dir) followed by that project's table, per group, blank-line
  * separated. */
-export function renderGroup(name: string, repo: string, poolDir: string, states: SlotState[]): string {
-  return `${renderGroupHeader(name, repo, poolDir)}\n${renderTable(states)}`;
+export function renderGroup(name: string, repo: string, poolDir: string, states: SlotState[], home: string): string {
+  return `${renderGroupHeader(name, repo, poolDir)}\n${renderTable(states, home)}`;
 }
