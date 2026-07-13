@@ -15,7 +15,8 @@ churn, and stable agent paths. See [SPEC.md](SPEC.md) for the full model.
 - **Build plan:** [TASKS.md](TASKS.md) — milestone checklist (v1 complete).
 - **Build report:** [BUILD-REPORT.md](BUILD-REPORT.md) — decisions and rationale.
 - **Stack:** TypeScript on Bun, core/CLI split (a future web UI reuses the core).
-- **Status:** v1 complete — all commands implemented, 294 tests.
+- **Status:** v1 complete, plus PATH column (`wtm ls`), named open commands
+  (`open_cmds`), and per-slot stamped files (`slot_files`) — 341 tests.
 
 All project specifics live in `~/.config/wtm/config.toml`, never in the code —
 adding a project is config-only.
@@ -98,7 +99,8 @@ Daily loop, from anywhere inside the project (or with `-p <project>`):
 ```sh
 wtm new 333            # assign ticket #333 → lowest FREE slot:
                        #   fetch, detach at default_ref, claim, refresh env
-                       #   files, run setup_cmd, print the handoff block
+                       #   files, stamp slot_files, run setup_cmd, print the
+                       #   handoff block
 wtm ls                 # SLOT/PORT/STATE/TICKET/BRANCH/PR/DIRTY/Δmain/PATH table
 cd "$(wtm path 333)"   # jump to the slot (by ticket or slot number)
 wtm open 333 [name]    # run open_cmd, or open_cmds.<name> if given
@@ -125,9 +127,9 @@ Worth knowing:
 - **`wtm ls` never fetches** (Δmain is as fresh as your last fetch);
   `wtm ls --fetch` when accuracy matters. `wtm ls --all` shows every
   configured project, and running outside any project falls back to it.
-- **`wtm sync-env`** re-copies `env_files` from the main checkout when
-  `doctor` flags drift. **`wtm rm`** deletes a slot's directory entirely
-  (shrinks the pool; rare).
+- **`wtm sync-env`** re-copies `env_files` from the main checkout and
+  re-stamps `slot_files`, for when `doctor` flags drift. **`wtm rm`** deletes
+  a slot's directory entirely (shrinks the pool; rare).
 - `wtm new` **doesn't cut branches** — that stays in your ticket-start
   workflow. The slot sits `CLAIMED` (detached + claim file) until a branch
   appears.
