@@ -4,6 +4,10 @@
   "description": "Worktree Slot Manager — computer-level CLI for managing a pool of reusable git worktree slots.",
   "license": "MIT",
   "author": "Peter Perpich",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pperpich/worktree-manager.git"
+  },
   "type": "module",
   "bin": {
     "wtm": "./bin/wtm"
